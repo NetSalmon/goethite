@@ -22,7 +22,7 @@ use goethite_riscv64::{
 use crate::{
     mm::{
         object::{AllocError, Handle, Init},
-        page_table::{PageTable, PageTableEntry, PageTableEntryFlags, PageTableLevel},
+        page_table::{PageTable, PageTableEntry, PageTableEntryFlags},
     },
     proc::TaskGroupId,
 };

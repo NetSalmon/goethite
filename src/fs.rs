@@ -18,13 +18,14 @@ use core::ops::Deref;
 
 use goethite_fs::{
     device::{BlockDevice, IoError, IoResult},
-    error::FsResult,
+    error::{FsError, FsResult},
     path::Path,
     types::Mode,
-    vfs::{File, FileSystem, OpenFlags, Stat, Vfs},
+    vfs::{File, FileSystem, MountFlags, OpenFlags, Stat, Vfs},
 };
 use goethite_minix::{MinixFs, MinixVfs};
 use goethite_sync::RwLock;
+use goethite_tmpfs::TmpFs;
 
 use crate::{
     device::{DEVICE_MANAGER, Device, FileType},
@@ -101,7 +102,13 @@ impl BlockDevice for DeviceBlock {
     }
 }
 
-/// 初始化文件系统：找到块设备、识别 MINIX v1 并挂载到根目录 `/`。
+/// 向全局 [`VFS`] 注册内核内置的文件系统类型（`tmpfs`、`devfs`）。
+pub fn register_fs_types() {
+    let _ = VFS.register_fs_type("tmpfs", |_| Ok(Arc::new(TmpFs::new())));
+    let _ = VFS.register_fs_type("devfs", |_| Ok(Arc::new(device::DeviceFs::new())));
+}
+
+/// 初始化文件系统：注册内置文件系统类型、找到块设备、识别 MINIX v1 并挂载到根目录 `/`。
 ///
 /// # Errors
 ///
@@ -110,22 +117,36 @@ impl BlockDevice for DeviceBlock {
 /// - [`KernelError::NotMinixFs`]：块设备上的 magic 不是 MINIX v1。
 /// - [`KernelError::FsError`]：挂载失败（如根路径已被占用）。
 pub fn init() -> KernelResult<()> {
+    register_fs_types();
     let device = find_block_device().ok_or(KernelError::NoBlockDevice)?;
     let block = Arc::new(RwLock::new(DeviceBlock(device)));
 
     let minix = MinixFs::from_device(&block)?.ok_or(KernelError::NotMinixFs)?;
 
     let fs: Arc<dyn FileSystem> = Arc::new(MinixVfs::new(Arc::new(minix)));
-    VFS.mount(&Path::new("/"), fs)?;
+    VFS.mount_with(&Path::new("/"), fs, "rootfs", MountFlags::new())?;
 
     Ok(())
 }
 
 /// 挂载设备文件系统（[`device::DeviceFs`]）到 `/dev`。
 pub fn init_devfs() -> KernelResult<()> {
-    let devfs: Arc<dyn FileSystem> = Arc::new(device::DeviceFs::new());
-    VFS.mount(&Path::new("/dev"), devfs)?;
-    Ok(())
+    register_fs_types();
+    match VFS.mount_type("devfs", &Path::new("/dev"), "devfs", MountFlags::new()) {
+        Ok(()) => Ok(()),
+        Err(FsError::Busy) => Ok(()),
+        Err(err) => Err(err.into()),
+    }
+}
+
+/// 挂载内存临时文件系统（[`TmpFs`]）到 `/tmp`。
+pub fn init_tmpfs() -> KernelResult<()> {
+    register_fs_types();
+    match VFS.mount_type("tmpfs", &Path::new("/tmp"), "tmpfs", MountFlags::new()) {
+        Ok(()) => Ok(()),
+        Err(FsError::Busy) => Ok(()),
+        Err(err) => Err(err.into()),
+    }
 }
 
 /// 读取文件全部内容。

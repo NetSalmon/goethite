@@ -26,6 +26,7 @@ dependencies = [
  "goethite-riscv64-asm",
  "goethite-stack",
  "goethite-sync",
+ "goethite-tmpfs",
  "paste",
  "thiserror",
 ]
@@ -185,6 +186,15 @@ dependencies = [
  "goethite-riscv64",
  "goethite-sync",
  "goethite-test",
+]
+
+[[package]]
+name = "goethite-tmpfs"
+version = "0.1.0"
+dependencies = [
+ "goethite-config",
+ "goethite-fs",
+ "goethite-sync",
 ]
 
 [[package]]

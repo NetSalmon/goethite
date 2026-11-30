@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use goethite_fs::{
-    BlockDevice, FsError, IoError, IoResult, SECTOR_SIZE, Whence,
+    BlockDevice, FsError, IoError, IoResult, MountFlags, MountInfo, SECTOR_SIZE, Whence,
     path::{Component, Path, PathBuf},
     types::{FileType, Mode},
     vfs::{AccessMode, File, FileSystem, OpenFlags, Stat, Vfs, file_ops::FileOps},
@@ -116,10 +116,13 @@ fn mode_bits_and_file_types() {
 fn fs_error_errno_and_display() {
     assert_eq!(FsError::NotFound.errno(), 2);
     assert_eq!(FsError::Io.errno(), 5);
+    assert_eq!(FsError::Busy.errno(), 16);
+    assert_eq!(FsError::NoDevice.errno(), 19);
     assert_eq!(FsError::NotDir.errno(), 20);
     assert_eq!(FsError::IsDir.errno(), 21);
     assert_eq!(FsError::Invalid.errno(), 22);
     assert_eq!(FsError::NoSpace.errno(), 28);
+    assert_eq!(FsError::ReadOnly.errno(), 30);
     assert_eq!(FsError::Unsupported.errno(), 95);
 
     assert_eq!(format!("{}", FsError::NotFound), "not found");
@@ -308,6 +311,10 @@ impl FileSystem for FakeFs {
     fn sync(&self) -> goethite_fs::FsResult<()> {
         Ok(())
     }
+
+    fn fs_type(&self) -> &str {
+        "fakefs"
+    }
 }
 
 #[test]
@@ -323,7 +330,7 @@ fn vfs_mount_and_resolve() {
     vfs.mount(&Path::new("/"), Arc::new(FakeFs)).unwrap();
     assert_eq!(
         vfs.mount(&Path::new("/"), Arc::new(FakeFs)),
-        Err(FsError::AlreadyExists)
+        Err(FsError::Busy)
     );
 
     let stat = vfs.stat(&Path::new("/anything")).unwrap();
@@ -334,7 +341,54 @@ fn vfs_mount_and_resolve() {
         .open(&Path::new("/hello"), OpenFlags::read_only(), Mode::from(0))
         .unwrap();
     assert_eq!(file.stat().unwrap().ino, 42);
+    assert_eq!(file.mount().unwrap().path(), "/");
+    assert_eq!(file.mount().unwrap().open_files(), 1);
+    assert_eq!(vfs.umount(&Path::new("/")), Err(FsError::Busy));
+    drop(file);
+
     assert_eq!(vfs.sync(), Ok(()));
+    assert_eq!(vfs.umount(&Path::new("/")), Ok(()));
+    assert_eq!(vfs.umount(&Path::new("/")), Err(FsError::Invalid));
+}
+
+#[test]
+fn vfs_mount_type_remount_and_listing() {
+    let vfs = Vfs::new();
+    vfs.register_fs_type("fake", |_| Ok(Arc::new(FakeFs)))
+        .unwrap();
+    assert_eq!(
+        vfs.register_fs_type("fake", |_| Ok(Arc::new(FakeFs))),
+        Err(FsError::AlreadyExists)
+    );
+    assert_eq!(vfs.fs_types(), vec![String::from("fake")]);
+    assert_eq!(
+        vfs.mount_type("src", &Path::new("/"), "unknown", MountFlags::new()),
+        Err(FsError::NoDevice)
+    );
+
+    let ro = MountFlags::builder().set_read_only(true).build();
+    vfs.mount_type("dev0", &Path::new("/"), "fake", ro).unwrap();
+    assert_eq!(
+        vfs.mounts(),
+        vec![MountInfo {
+            source: String::from("dev0"),
+            path: String::from("/"),
+            fs_type: String::from("fakefs"),
+            read_only: true,
+        }]
+    );
+    assert_eq!(
+        vfs.open(&Path::new("/a"), OpenFlags::write_only(), Mode::from(0))
+            .unwrap_err(),
+        FsError::ReadOnly
+    );
+
+    vfs.remount(&Path::new("/"), MountFlags::new()).unwrap();
+    assert!(!vfs.mounts()[0].read_only);
+    assert_eq!(
+        vfs.remount(&Path::new("/missing"), MountFlags::new()),
+        Err(FsError::Invalid)
+    );
 }
 
 #[test]

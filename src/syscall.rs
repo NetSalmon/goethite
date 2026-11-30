@@ -6,7 +6,7 @@ use alloc::{
 };
 use core::{arch::asm, ptr::slice_from_raw_parts, ptr::slice_from_raw_parts_mut, str};
 
-use goethite_abi::{Fd, ForkFlags, PosixErrno, SysResult, Syscall, SyscallOps};
+use goethite_abi::{Fd, ForkFlags, PosixErrno, RebootCommand, SysResult, Syscall, SyscallOps, REBOOT_MAGIC1, REBOOT_MAGIC2};
 use goethite_fs::{
     error::FsError,
     path::Path,
@@ -14,6 +14,7 @@ use goethite_fs::{
     vfs::{FileSystem, OpenFlags},
 };
 use goethite_riscv64::registers::Registers;
+use goethite_riscv64::sbi::srst::{ResetReason, ResetType};
 use goethite_sync::SpinLock;
 
 use crate::{
@@ -282,6 +283,30 @@ impl SyscallOps for SyscallHandler {
     fn yield_now() -> SysResult<()> {
         Ok(())
     }
+
+    fn reboot(magic1: u32, magic2: u32, command: RebootCommand) -> SysResult<()> {
+        if magic1 == REBOOT_MAGIC1 && magic2 == REBOOT_MAGIC2 {
+            match command {
+                RebootCommand::SHUTDOWN => {
+                    goethite_riscv64::sbi::srst::system_reset(ResetType::SHUTDOWN, ResetReason::NONE)
+                }
+                RebootCommand::COLD_REBOOT => {
+                    goethite_riscv64::sbi::srst::system_reset(ResetType::COLD_REBOOT, ResetReason::NONE)
+                }
+                RebootCommand::WARM_REBOOT => {
+                    goethite_riscv64::sbi::srst::system_reset(ResetType::WARM_REBOOT, ResetReason::NONE)
+                }
+                _ => {
+                    return Err(PosixErrno::EINVAL);
+                }
+            }
+            .map_err(|_| PosixErrno::EFAULT)?;
+
+            Ok(())
+        } else {
+            Err(PosixErrno::EINVAL)
+        }
+    }
 }
 
 /// 系统调用分发后的控制流结果。
@@ -442,6 +467,14 @@ pub fn syscall_handler(regs: &Registers) -> SyscallOutcome {
             let _ = SyscallHandler::yield_now();
             SyscallOutcome::Yield(0)
         }
+        Syscall::REBOOT => SyscallOutcome::Return(encode_result(
+            SyscallHandler::reboot(
+                regs.a0 as u32,
+                regs.a1 as u32,
+                RebootCommand::from(regs.a2 as u32),
+            ),
+            |_| 0,
+        )),
         _ => SyscallOutcome::Return((-i64::from(PosixErrno::ENOSYS)) as u64),
     }
 }

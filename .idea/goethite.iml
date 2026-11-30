@@ -74,6 +74,8 @@
       <sourceFolder url="file://$MODULE_DIR$/userland/librs/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/userland/librs/tests" isTestSource="true" />
       <sourceFolder url="file://$MODULE_DIR$/userland/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/tmpfs/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/tmpfs/tests" isTestSource="true" />
       <excludeFolder url="file://$MODULE_DIR$/target" />
     </content>
     <orderEntry type="inheritedJdk" />

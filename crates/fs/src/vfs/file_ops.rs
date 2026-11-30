@@ -6,7 +6,7 @@
 pub use crate::device::Whence;
 use crate::{
     error::{FsError, FsResult},
-    vfs::DirEntry,
+    vfs::{DirEntry, Stat},
 };
 
 /// 文件对象级别的操作接口。
@@ -46,6 +46,14 @@ pub trait FileOps: Send + Sync {
 
     /// 设备控制操作（ioctl），`command` 为操作码，`arg` 为参数。
     fn ioctl(&self, command: u32, arg: u64) -> FsResult<u64> {
+        Err(FsError::Unsupported)
+    }
+
+    /// 读取打开文件的实时元数据（`fstat`）。
+    ///
+    /// 默认返回 [`FsError::Unsupported`]，此时 [`crate::vfs::File::stat`] 退回到
+    /// 打开时记录的 inode 快照。
+    fn stat(&self) -> FsResult<Stat> {
         Err(FsError::Unsupported)
     }
 

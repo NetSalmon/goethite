@@ -1,4 +1,4 @@
-use alloc::{string::String, sync::Arc, vec::Vec};
+use alloc::{sync::Arc, vec::Vec};
 use core::{cmp::max, ops::Range};
 
 use goethite_config::PAGE_SIZE;
@@ -71,6 +71,13 @@ pub fn init_filesystem() {
             println!("mounted devfs at /dev");
         }
         Err(err) => eprintln!("failed to mount devfs: {err}"),
+    }
+
+    match crate::fs::init_tmpfs() {
+        Ok(()) => {
+            println!("mounted tmpfs at /tmp");
+        }
+        Err(err) => eprintln!("failed to mount tmpfs: {err}"),
     }
 }
 

@@ -184,6 +184,10 @@ impl FileSystem for DeviceFs {
     fn sync(&self) -> FsResult<()> {
         Ok(())
     }
+
+    fn fs_type(&self) -> &str {
+        "devfs"
+    }
 }
 
 /// devfs 根目录的目录遍历操作：打开时对 [`DEVICE_MANAGER`] 做一次快照。

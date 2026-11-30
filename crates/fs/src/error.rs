@@ -27,6 +27,15 @@ pub enum FsError {
     /// 符号链接跳数过多（ELOOP）。
     #[error("too many symbolic links")]
     TooManyLinks,
+    /// 资源忙（EBUSY），如卸载仍被使用的挂载、删除挂载点。
+    #[error("device or resource busy")]
+    Busy,
+    /// 没有对应的设备 / 文件系统类型（ENODEV）。
+    #[error("no such device")]
+    NoDevice,
+    /// 只读文件系统（EROFS）。
+    #[error("read-only file system")]
+    ReadOnly,
     /// 跨设备（EXDEV）。
     #[error("cross-device operation")]
     CrossDevice,
@@ -57,12 +66,15 @@ impl FsError {
             Io => 5,                // EIO
             OutOfMemory => 12,      // ENOMEM
             PermissionDenied => 13, // EACCES
+            Busy => 16,             // EBUSY
             AlreadyExists => 17,    // EEXIST
             CrossDevice => 18,      // EXDEV
+            NoDevice => 19,         // ENODEV
             NotDir => 20,           // ENOTDIR
             IsDir => 21,            // EISDIR
             Invalid => 22,          // EINVAL
             NoSpace => 28,          // ENOSPC
+            ReadOnly => 30,         // EROFS
             NameTooLong => 36,      // ENAMETOOLONG
             NotEmpty => 39,         // ENOTEMPTY
             TooManyLinks => 40,     // ELOOP

@@ -105,7 +105,7 @@ if [[ "$REBUILD_IMG" -eq 1 || ! -f "$IMG" ]]; then
     STAGE_DIR="$(mktemp -d)"
     trap 'rm -rf "$STAGE_DIR"' EXIT
     OBJCOPY="$(find "$(rustc --print sysroot)" -name llvm-objcopy 2>/dev/null | head -n 1 || true)"
-    BINS=(init sh ls cat echo hello)
+    BINS=(init sh ls cat echo hello reboot)
     PACK_ARGS=()
     for name in "${BINS[@]}"; do
         if [[ -n "$OBJCOPY" ]]; then

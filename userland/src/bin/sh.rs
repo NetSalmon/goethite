@@ -1,19 +1,14 @@
 #![no_std]
 #![no_main]
 
-use core::str;
-
 use goethite_userland::{
     PosixErrno, STDIN, STDOUT, SyscallOps, Syscalls,
-    alloc::string::String,
+    alloc::{format, string::String, vec::Vec},
     env, eprintln, exit, print, println,
 };
 
-const MAX_LINE: usize = 256;
-const MAX_ARGS: usize = 16;
-
-fn read_line(buf: &mut [u8]) -> usize {
-    let mut len = 0usize;
+fn read_line() -> String {
+    let mut buf = Vec::new();
     let mut byte = [0u8; 1];
 
     loop {
@@ -29,17 +24,13 @@ fn read_line(buf: &mut [u8]) -> usize {
                         break;
                     }
                     0x08 | 0x7f => {
-                        if len > 0 {
-                            len -= 1;
+                        if buf.pop().is_some() {
                             let _ = Syscalls::write(STDOUT, b"\x08 \x08");
                         }
                     }
                     0x20..=0x7e => {
-                        if len < buf.len() {
-                            buf[len] = ch;
-                            len += 1;
-                            let _ = Syscalls::write(STDOUT, &byte);
-                        }
+                        buf.push(ch);
+                        let _ = Syscalls::write(STDOUT, &byte);
                     }
                     _ => {}
                 }
@@ -50,19 +41,104 @@ fn read_line(buf: &mut [u8]) -> usize {
         }
     }
 
-    len
+    String::from_utf8(buf).unwrap_or_default()
 }
 
-fn split_args<'a>(line: &'a str, out: &mut [&'a str; MAX_ARGS]) -> usize {
-    let mut count = 0;
-    for part in line.split_ascii_whitespace() {
-        if count >= MAX_ARGS {
-            break;
+fn split_args(line: &str) -> Vec<&str> {
+    line.split_ascii_whitespace().collect()
+}
+
+fn normalize_path(path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in path.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            _ => parts.push(seg),
         }
-        out[count] = part;
-        count += 1;
     }
-    count
+
+    if parts.is_empty() {
+        return String::from("/");
+    }
+
+    let mut out = String::new();
+    for part in parts {
+        out.push('/');
+        out.push_str(part);
+    }
+    out
+}
+
+fn resolve_cd_target(arg: &str) -> String {
+    if arg == "-" {
+        return env::get("OLDPWD")
+            .filter(|s| !s.is_empty())
+            .map(|s| normalize_path(&s))
+            .unwrap_or_else(|| String::from("/"));
+    }
+    if arg == "~" {
+        return env::get("HOME")
+            .filter(|s| !s.is_empty())
+            .map(|s| normalize_path(&s))
+            .unwrap_or_else(|| String::from("/"));
+    }
+    if let Some(rest) = arg.strip_prefix("~/") {
+        let mut full = env::get("HOME")
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| String::from("/"));
+        full.push('/');
+        full.push_str(rest);
+        return normalize_path(&full);
+    }
+    if arg.starts_with('/') {
+        return normalize_path(arg);
+    }
+    let mut full = env::get("PWD")
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| String::from("/"));
+    full.push('/');
+    full.push_str(arg);
+    normalize_path(&full)
+}
+
+fn format_prompt_path() -> String {
+    let pwd = env::get("PWD")
+        .filter(|s| !s.is_empty())
+        .map(|s| normalize_path(&s))
+        .unwrap_or_else(|| String::from("/"));
+
+    if let Some(home) = env::get("HOME")
+        .filter(|s| !s.is_empty())
+        .map(|s| normalize_path(&s))
+        && home != "/"
+    {
+        if pwd == home {
+            return String::from("~");
+        }
+        if let Some(rest) = pwd.strip_prefix(&home)
+            && rest.starts_with('/')
+        {
+            return format!("~{}", rest);
+        }
+    }
+
+    pwd
+}
+
+fn build_prompt() -> String {
+    let user = env::get("USER")
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| String::from("root"));
+    let host = env::get("HOSTNAME")
+        .filter(|s| !s.is_empty())
+        .or_else(|| env::get("HOST").filter(|s| !s.is_empty()))
+        .unwrap_or_else(|| String::from("goethite"));
+    let path = format_prompt_path();
+    let suffix = if user == "root" { '#' } else { '$' };
+    format!("[{}@{} {}]{} ", user, host, path, suffix)
 }
 
 fn run_external(argv: &[&str]) {
@@ -115,35 +191,32 @@ fn run_external(argv: &[&str]) {
 pub fn main() {
     println!("goethite shell (type 'help' for commands)");
 
-    let mut line_buf = [0u8; MAX_LINE];
-
     loop {
-        print!("goethite# ");
-        let n = read_line(&mut line_buf);
-        let Ok(line) = str::from_utf8(&line_buf[..n]) else {
-            continue;
-        };
+        print!("{}", build_prompt());
+        let line = read_line();
 
-        let mut argv = [""; MAX_ARGS];
-        let argc = split_args(line, &mut argv);
-        if argc == 0 {
+        let argv = split_args(&line);
+        if argv.is_empty() {
             continue;
         }
 
         match argv[0] {
             "help" => {
                 println!("Built-in commands: help, pwd, cd [dir], env, export KEY=VAL, unset KEY, exit");
-                println!("External tools:    ls [dir], cat <file>..., echo [args...], hello");
+                println!("External tools:    ls [dir], cat <file>..., echo [args...], hello, reboot");
             }
             "pwd" => {
                 let pwd = env::get("PWD").unwrap_or_else(|| String::from("/"));
                 println!("{}", pwd);
             }
             "cd" => {
-                let target = if argc >= 2 {
-                    String::from(argv[1])
+                let target = if argv.len() >= 2 {
+                    resolve_cd_target(argv[1])
                 } else {
-                    env::get("HOME").unwrap_or_else(|| String::from("/"))
+                    env::get("HOME")
+                        .filter(|s| !s.is_empty())
+                        .map(|s| normalize_path(&s))
+                        .unwrap_or_else(|| String::from("/"))
                 };
                 if let Some(old) = env::get("PWD") {
                     env::set("OLDPWD", old);
@@ -156,10 +229,10 @@ pub fn main() {
                 }
             }
             "export" => {
-                if argc < 2 {
+                if argv.len() < 2 {
                     eprintln!("usage: export KEY=VALUE");
                 } else {
-                    for &item in &argv[1..argc] {
+                    for &item in &argv[1..] {
                         if let Some((k, v)) = item.split_once('=') {
                             if !k.is_empty() {
                                 env::set(k, v);
@@ -171,10 +244,10 @@ pub fn main() {
                 }
             }
             "unset" => {
-                if argc < 2 {
+                if argv.len() < 2 {
                     eprintln!("usage: unset KEY...");
                 } else {
-                    for &k in &argv[1..argc] {
+                    for &k in &argv[1..] {
                         let _ = env::remove(k);
                     }
                 }
@@ -183,7 +256,7 @@ pub fn main() {
                 println!("bye");
                 exit(0);
             }
-            _ => run_external(&argv[..argc]),
+            _ => run_external(&argv),
         }
     }
 }

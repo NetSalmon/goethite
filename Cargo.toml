@@ -21,6 +21,7 @@ goethite-console = { path = "crates/console" }
 goethite-abi = { path = "crates/abi" }
 goethite-fs = { path = "crates/fs" }
 goethite-minix = { path = "crates/minix" }
+goethite-tmpfs = { path = "crates/tmpfs" }
 goethite-elf = { path = "crates/elf" }
 goethite-stack = { path = "crates/stack" }
 paste = "1.0.15"

@@ -18,7 +18,9 @@ pub mod sync;
 
 use core::sync::atomic::{AtomicPtr, Ordering};
 
-pub use goethite_abi::{Fd, ForkFlags, PosixErrno, SysResult, SyscallOps};
+pub use goethite_abi::{
+    Fd, ForkFlags, PosixErrno, REBOOT_MAGIC1, REBOOT_MAGIC2, RebootCommand, SysResult, SyscallOps,
+};
 pub use goethite_stack::{
     AT_BASE, AT_BASE_PLATFORM, AT_CLKTCK, AT_EGID, AT_ENTRY, AT_EUID, AT_EXECFD, AT_EXECFN,
     AT_FLAGS, AT_GID, AT_HWCAP, AT_HWCAP2, AT_IGNORE, AT_NOTELF, AT_NULL, AT_PAGESZ, AT_PHDR,

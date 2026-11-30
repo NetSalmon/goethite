@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none" role="img" aria-labelledby="goethite-logo-title">
+  <title id="goethite-logo-title">Goethite</title>
+  <style>
+    polygon { fill: #1f2328; }
+    @media (prefers-color-scheme: dark) {
+      polygon { fill: #f0f6fc; }
+    }
+  </style>
+  <polygon points="28,20 52,52 52,20 76,52 76,20 100,52 100,108 76,76 76,108 52,76 52,108 28,76"/>
+</svg>

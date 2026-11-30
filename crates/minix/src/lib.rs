@@ -474,6 +474,10 @@ where
     fn sync(&self) -> FsResult<()> {
         Ok(())
     }
+
+    fn fs_type(&self) -> &str {
+        "minix"
+    }
 }
 
 struct MinixFileOps<T> {

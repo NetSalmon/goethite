@@ -7,7 +7,8 @@
 //! - [`error`]：统一错误 [`FsError`] / [`FsResult`]；
 //! - [`device`]：块设备抽象 [`BlockDevice`] 与 I/O 错误 [`IoError`]；
 //! - [`vfs`]：VFS 接口（[`FileSystem`] / [`FileOps`]）与内存对象
-//!   （[`Stat`] / [`OpenFlags`] / [`File`] / [`SuperBlock`] / [`Vfs`]）。
+//!   （[`Stat`] / [`OpenFlags`] / [`File`] / [`SuperBlock`] / [`Vfs`]），以及挂载
+//!   相关的 [`Mount`] / [`MountFlags`] / [`MountInfo`] / [`FsFactory`]。
 //!
 //! 本 crate 不依赖标准库，只依赖 `alloc`。
 
@@ -23,4 +24,4 @@ pub use device::{BlockDevice, IoError, IoResult, SECTOR_SIZE, Whence};
 pub use error::{FsError, FsResult};
 pub use path::{Path, PathBuf};
 pub use types::{FileType, Mode, S_IFMT};
-pub use vfs::{DirEntry, FileSystem, OpenFlags, Stat};
+pub use vfs::{DirEntry, FileSystem, FsFactory, Mount, MountFlags, MountInfo, OpenFlags, Stat, Vfs};

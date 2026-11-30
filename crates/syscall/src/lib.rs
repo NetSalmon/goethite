@@ -2,7 +2,7 @@
 
 use core::arch::asm;
 
-use goethite_abi::{Fd, ForkFlags, PosixErrno, SysResult, Syscall, SyscallOps};
+use goethite_abi::{Fd, ForkFlags, PosixErrno, RebootCommand, SysResult, Syscall, SyscallOps};
 
 pub fn syscall(args: [u64; 8]) -> SysResult<u64> {
     let mut ret = args[0];
@@ -156,5 +156,19 @@ impl SyscallOps for Syscalls {
 
     fn yield_now() -> SysResult<()> {
         syscall([0, 0, 0, 0, 0, 0, 0, Syscall::YIELD.into()]).map(|_| ())
+    }
+
+    fn reboot(magic1: u32, magic2: u32, command: RebootCommand) -> SysResult<()> {
+        syscall([
+            magic1 as u64,
+            magic2 as u64,
+            u32::from(command) as u64,
+            0,
+            0,
+            0,
+            0,
+            Syscall::REBOOT.into(),
+        ])
+        .map(|_| ())
     }
 }

@@ -5,22 +5,25 @@
 //! - 元数据与打开标志（[`Stat`]、[`OpenFlags`]、[`DirEntry`]、[`SeekFrom`]）；
 //! - 操作 trait：路径级 [`FileSystem`]、文件对象级 [`FileOps`]；
 //! - 通用结构：内存超级块 [`SuperBlock`]、内存 inode [`Inode`]、目录项缓存
-//!   [`Dentry`]、打开的文件 [`File`]，以及按路径分量组织的前缀树挂载表
-//!   （[`Vfs`]）。
+//!   [`Dentry`]、打开的文件 [`File`]；
+//! - 挂载：按路径分量做最长前缀匹配的挂载表（[`Vfs`]），支持挂载 / 卸载、
+//!   只读挂载（[`MountFlags`]）、按类型名挂载（[`FsFactory`] 注册表）、挂载点
+//!   忙检测（`EBUSY`）、虚拟挂载点（挂载点在父文件系统中不存在时，由 VFS
+//!   在父目录的 `read_dir` 中补出对应目录项）与挂载信息查询（[`MountInfo`]）。
 
 #![allow(unused)]
 
 pub mod file_ops;
 
 use alloc::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     string::String,
     sync::{Arc, Weak},
     vec::Vec,
 };
 use core::{
     fmt::Debug,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering},
 };
 
 use goethite_macros::{bits, numeric};
@@ -137,7 +140,27 @@ pub trait FileSystem: Send + Sync {
     fn readlink(&self, path: &Path) -> FsResult<PathBuf>;
     /// 把本文件系统的缓存 / 脏数据写回磁盘。
     fn sync(&self) -> FsResult<()>;
+    /// 文件系统类型名（如 `"tmpfs"`、`"minix"`），用于挂载信息展示。
+    fn fs_type(&self) -> &str {
+        "unknown"
+    }
 }
+
+/// 挂载标志：位位置与 Linux `MS_*` 常量一致，便于系统调用层直接透传。
+bits! {
+    pub type MountFlags : u32 {
+        // MS_RDONLY（bit 0）：只读挂载，所有修改操作返回 `EROFS`。
+        read_only: 0,
+        // MS_REMOUNT（bit 5）：重新挂载，修改已有挂载点的标志。
+        remount: 5,
+    }
+}
+
+/// 文件系统构造函数：按挂载源（`source`，如块设备名）创建文件系统实例。
+///
+/// 通过 [`Vfs::register_fs_type`] 以类型名注册后，可用 [`Vfs::mount_type`]
+/// 按名字挂载（`mount -t <type> <source> <target>` 的内核侧实现）。
+pub type FsFactory = fn(source: &str) -> FsResult<Arc<dyn FileSystem>>;
 
 /// 内存超级块：一个已挂载文件系统的元数据与路径级操作。
 pub struct SuperBlock {
@@ -181,6 +204,8 @@ pub struct File {
     /// 当前读写位置。
     pub offset: Arc<AtomicU64>,
     pub flags: OpenFlags,
+    /// 文件所在挂载（经 [`Vfs`] 打开时设置）；持有期间该挂载不可卸载。
+    mount: Option<MountRef>,
 }
 
 impl Clone for File {
@@ -190,6 +215,7 @@ impl Clone for File {
             dentry: self.dentry.clone(),
             offset: self.offset.clone(),
             flags: self.flags,
+            mount: self.mount.clone(),
         }
     }
 }
@@ -201,6 +227,7 @@ impl Debug for File {
             .field("dentry", &self.dentry)
             .field("offset", &self.offset.load(Ordering::Relaxed))
             .field("flags", &self.flags)
+            .field("mount", &self.mount.as_ref().map(|m| m.0.path()))
             .finish()
     }
 }
@@ -237,6 +264,7 @@ impl File {
             dentry,
             offset: Arc::new(AtomicU64::new(0)),
             flags,
+            mount: None,
         }
     }
 
@@ -249,9 +277,24 @@ impl File {
     }
 
     /// 从当前偏移写入；`append` 模式下无视偏移、总是写到文件末尾。
+    ///
+    /// 文件末尾由 [`FileOps::seek`]（`SEEK_END`）求得；不支持定位的文件
+    /// （如字符设备）退化为普通写入。
     pub fn write(&self, buf: &[u8]) -> FsResult<usize> {
-        let offset = self.offset.load(Ordering::Acquire);
-        let n = self.ops.write_at(buf, offset)?;
+        let current = self.offset.load(Ordering::Acquire);
+        if self.flags.append() {
+            match self.ops.seek(current, 0, Whence::SEEK_END) {
+                Ok(end) => {
+                    let end = u64::try_from(end).map_err(|_| FsError::Invalid)?;
+                    let n = self.ops.write_at(buf, end)?;
+                    self.offset.store(end + n as u64, Ordering::Release);
+                    return Ok(n);
+                }
+                Err(FsError::Unsupported) => {}
+                Err(err) => return Err(err),
+            }
+        }
+        let n = self.ops.write_at(buf, current)?;
         self.offset.fetch_add(n as u64, Ordering::Relaxed);
         Ok(n)
     }
@@ -276,7 +319,13 @@ impl File {
         Ok(new_offset)
     }
 
+    /// 文件元数据：优先取文件系统提供的实时值（[`FileOps::stat`]），
+    /// 不支持时退回打开时记录的 inode 快照。
     pub fn stat(&self) -> FsResult<Stat> {
+        match self.ops.stat() {
+            Err(FsError::Unsupported) => {}
+            other => return other,
+        }
         Ok(Stat {
             ino: self.dentry.inode.ino,
             mode: self.dentry.inode.mode,
@@ -304,72 +353,411 @@ impl File {
     pub fn dentry(&self) -> &Arc<Dentry> {
         &self.dentry
     }
+
+    /// 文件所在的挂载（不经 [`Vfs`] 打开的文件为 `None`）。
+    pub fn mount(&self) -> Option<&Arc<Mount>> {
+        self.mount.as_ref().map(|m| &m.0)
+    }
 }
 
-/// 一个挂载点：挂载位置对应的目录项 + 挂载上来的超级块。
-pub struct MountEntry {
-    pub dentry: Arc<Dentry>,
-    pub superblock: Arc<SuperBlock>,
+/// 一个挂载实例：挂载路径 + 挂载上来的超级块 + 挂载参数。
+pub struct Mount {
+    /// 规范化后的挂载路径（如 `/`、`/dev`）。
+    path: String,
+    /// 挂载路径的分量（`/` → `[]`、`/dev/shm` → `["dev", "shm"]`）。
+    components: Vec<String>,
+    /// 挂载源（块设备名等，无实际来源时为 `"none"`）。
+    source: String,
+    flags: AtomicU32,
+    superblock: Arc<SuperBlock>,
+    /// 经此挂载打开且尚未关闭的文件数（含克隆出的句柄）。
+    open_files: AtomicUsize,
+}
+
+impl Mount {
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+
+    pub fn flags(&self) -> MountFlags {
+        MountFlags::from(self.flags.load(Ordering::Acquire))
+    }
+
+    pub fn superblock(&self) -> &Arc<SuperBlock> {
+        &self.superblock
+    }
+
+    pub fn fs(&self) -> &Arc<dyn FileSystem> {
+        &self.superblock.fs
+    }
+
+    /// 当前经此挂载打开的文件数。
+    pub fn open_files(&self) -> usize {
+        self.open_files.load(Ordering::Acquire)
+    }
+
+    fn check_writable(&self) -> FsResult<()> {
+        if self.flags().read_only() {
+            return Err(FsError::ReadOnly);
+        }
+        Ok(())
+    }
+
+    /// 本挂载路径是否严格位于 `ancestor` 之下（不含相等）。
+    fn is_strictly_under(&self, ancestor: &[String]) -> bool {
+        self.components.len() > ancestor.len() && self.components.starts_with(ancestor)
+    }
+}
+
+impl Debug for Mount {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Mount")
+            .field("path", &self.path)
+            .field("source", &self.source)
+            .field("fs_type", &self.fs().fs_type())
+            .field("flags", &self.flags())
+            .field("open_files", &self.open_files())
+            .finish()
+    }
+}
+
+/// 打开文件对挂载的计数引用：创建 / 克隆时加一，析构时减一。
+struct MountRef(Arc<Mount>);
+
+impl MountRef {
+    fn new(mount: Arc<Mount>) -> Self {
+        mount.open_files.fetch_add(1, Ordering::AcqRel);
+        Self(mount)
+    }
+}
+
+impl Clone for MountRef {
+    fn clone(&self) -> Self {
+        Self::new(self.0.clone())
+    }
+}
+
+impl Drop for MountRef {
+    fn drop(&mut self) {
+        self.0.open_files.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// 挂载信息快照（对应 `/proc/mounts` 的一行）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MountInfo {
+    pub source: String,
+    pub path: String,
+    pub fs_type: String,
+    pub read_only: bool,
+}
+
+/// 目录读取包装：先遍历底层目录，再补出「直接挂在该目录下、但底层目录中
+/// 并不存在」的挂载点（虚拟挂载点）。
+struct MountDirOps {
+    inner: Arc<dyn FileOps>,
+    mount_points: Vec<DirEntry>,
+    state: RwLock<MergeState>,
+}
+
+#[derive(Default)]
+struct MergeState {
+    seen: BTreeSet<String>,
+    inner_done: bool,
+    cursor: usize,
+}
+
+impl FileOps for MountDirOps {
+    fn read(&self, buf: &mut [u8]) -> FsResult<usize> {
+        self.inner.read(buf)
+    }
+
+    fn write(&self, buf: &[u8]) -> FsResult<usize> {
+        self.inner.write(buf)
+    }
+
+    fn read_at(&self, buf: &mut [u8], offset: u64) -> FsResult<usize> {
+        self.inner.read_at(buf, offset)
+    }
+
+    fn write_at(&self, buf: &[u8], offset: u64) -> FsResult<usize> {
+        self.inner.write_at(buf, offset)
+    }
+
+    fn seek(&self, current: u64, offset: i64, whence: Whence) -> FsResult<i64> {
+        self.inner.seek(current, offset, whence)
+    }
+
+    fn ioctl(&self, command: u32, arg: u64) -> FsResult<u64> {
+        self.inner.ioctl(command, arg)
+    }
+
+    fn stat(&self) -> FsResult<Stat> {
+        self.inner.stat()
+    }
+
+    fn read_dir(&self) -> FsResult<Option<DirEntry>> {
+        let mut state = self.state.write();
+        if !state.inner_done {
+            match self.inner.read_dir()? {
+                Some(entry) => {
+                    state.seen.insert(entry.name.clone());
+                    return Ok(Some(entry));
+                }
+                None => state.inner_done = true,
+            }
+        }
+        while let Some(entry) = self.mount_points.get(state.cursor) {
+            state.cursor += 1;
+            if !state.seen.contains(&entry.name) {
+                return Ok(Some(entry.clone()));
+            }
+        }
+        Ok(None)
+    }
 }
 
 /// 内核统一文件系统入口：基于全局挂载表做路径前缀分发。
 ///
-/// 挂载表按规范化后的挂载路径字符串索引：根挂载 `/` 对应键 `"/"`，路径解析
-/// 时在所有挂载键中选出分量前缀最长的一个，把剩余分量交给其 [`SuperBlock`]
-/// 的 [`FileSystem`]。按分量比较保证 `/dev` 不会匹配 `/devx`。
+/// 挂载表按规范化后的挂载路径字符串索引：根挂载 `/` 对应键 `"/"`。路径解析
+/// 时先做词法规范化（去掉 `.`、按分量回退 `..`，`/..` 仍为 `/`），再在所有
+/// 挂载中选出分量前缀最长的一个，把剩余分量交给其 [`SuperBlock`] 的
+/// [`FileSystem`]。按分量比较保证 `/dev` 不会匹配 `/devx`。
+///
+/// 挂载语义：
+/// - 挂载点若在父文件系统中存在，必须是目录（否则 `ENOTDIR`）；若不存在，
+///   其父目录必须存在，此时作为虚拟挂载点，由父目录 `read_dir` 补出目录项；
+/// - 同一路径只能挂载一次（`EBUSY`）；
+/// - 卸载时若有子挂载或仍有打开的文件，返回 `EBUSY`；
+/// - 删除 / 重命名挂载点返回 `EBUSY`，跨挂载的 `rename` / `link` 返回 `EXDEV`；
+/// - 只读挂载上的修改操作返回 `EROFS`。
+///
+/// 局限：符号链接只在各文件系统内部解析，不会跨越挂载点。
 pub struct Vfs {
-    mount_table: RwLock<BTreeMap<String, Arc<MountEntry>>>,
-    super_blocks: RwLock<Vec<Arc<SuperBlock>>>,
+    mounts: RwLock<BTreeMap<String, Arc<Mount>>>,
+    fs_types: RwLock<BTreeMap<String, FsFactory>>,
 }
 
 impl Vfs {
     /// 创建一个空的 VFS。
     pub const fn new() -> Self {
         Self {
-            mount_table: RwLock::new(BTreeMap::new()),
-            super_blocks: RwLock::new(Vec::new()),
+            mounts: RwLock::new(BTreeMap::new()),
+            fs_types: RwLock::new(BTreeMap::new()),
         }
     }
 
-    /// 把文件系统挂载到指定路径。
-    ///
-    /// 挂载点必须是绝对路径；同一路径只能存在一个挂载。文件系统根目录的
-    /// 元数据在挂载时读取一次，用于建立挂载表中的内存目录项。
-    pub fn mount(&self, path: &Path, fs: Arc<dyn FileSystem>) -> FsResult<()> {
-        let mount_path = Self::mount_path(path)?;
-        let stat = fs.stat(&Path::from("/"))?;
-        let mut mounts = self.mount_table.write();
-        if mounts.contains_key(&mount_path) {
+    // ===== 文件系统类型注册 =====
+
+    /// 以类型名注册文件系统构造函数；同名重复注册返回 `EEXIST`。
+    pub fn register_fs_type(&self, name: &str, factory: FsFactory) -> FsResult<()> {
+        let mut types = self.fs_types.write();
+        if types.contains_key(name) {
             return Err(FsError::AlreadyExists);
         }
-
-        let root = Self::root_dir_entry(&mount_path, &stat);
-        let superblock = Arc::new(SuperBlock {
-            fs,
-            root: root.clone(),
-        });
-
-        let entry = Arc::new(MountEntry {
-            dentry: root,
-            superblock: superblock.clone(),
-        });
-
-        mounts.insert(mount_path, entry);
-        drop(mounts);
-        self.super_blocks.write().push(superblock);
+        types.insert(String::from(name), factory);
         Ok(())
     }
 
-    fn mount_path(path: &Path) -> FsResult<String> {
+    /// 已注册的文件系统类型名（按字典序）。
+    pub fn fs_types(&self) -> Vec<String> {
+        self.fs_types.read().keys().cloned().collect()
+    }
+
+    // ===== 挂载 / 卸载 =====
+
+    /// 把文件系统以默认参数（可读写、来源 `"none"`）挂载到 `path`。
+    pub fn mount(&self, path: &Path, fs: Arc<dyn FileSystem>) -> FsResult<()> {
+        self.mount_with(path, fs, "none", MountFlags::new())
+    }
+
+    /// 按已注册的类型名创建文件系统并挂载（未注册的类型返回 `ENODEV`）。
+    pub fn mount_type(
+        &self,
+        source: &str,
+        target: &Path,
+        fs_type: &str,
+        flags: MountFlags,
+    ) -> FsResult<()> {
+        let factory = *self.fs_types.read().get(fs_type).ok_or(FsError::NoDevice)?;
+        let fs = factory(source)?;
+        self.mount_with(target, fs, source, flags)
+    }
+
+    /// 把文件系统挂载到 `path`，指定挂载源与挂载标志。
+    ///
+    /// # Errors
+    ///
+    /// - `EINVAL`：路径不是绝对路径；
+    /// - `EBUSY`：该路径已有挂载；
+    /// - `ENOTDIR`：挂载点存在但不是目录，或文件系统根不是目录；
+    /// - `ENOENT`：挂载点与其父目录都不存在；
+    /// - 读取文件系统根目录元数据时的错误。
+    pub fn mount_with(
+        &self,
+        path: &Path,
+        fs: Arc<dyn FileSystem>,
+        source: &str,
+        flags: MountFlags,
+    ) -> FsResult<()> {
+        let components = Self::normalize(path)?;
+        let key = Self::key(&components);
+        if self.mounts.read().contains_key(&key) {
+            return Err(FsError::Busy);
+        }
+        self.check_mount_point(&components)?;
+
+        let stat = fs.stat(&Path::from("/"))?;
+        if stat.mode.file_type() != FileType::DIR {
+            return Err(FsError::NotDir);
+        }
+
+        let mut stored_flags = flags;
+        stored_flags.set_remount(false);
+        let root = Self::root_dir_entry(&key, &stat);
+        let superblock = Arc::new(SuperBlock { fs, root });
+        let mount = Arc::new(Mount {
+            path: key.clone(),
+            components,
+            source: String::from(source),
+            flags: AtomicU32::new(stored_flags.into()),
+            superblock,
+            open_files: AtomicUsize::new(0),
+        });
+
+        let mut mounts = self.mounts.write();
+        // 校验期间未持写锁，插入前再确认一次。
+        if mounts.contains_key(&key) {
+            return Err(FsError::Busy);
+        }
+        mounts.insert(key, mount);
+        Ok(())
+    }
+
+    /// 修改已有挂载点的标志（如在只读与可读写之间切换）。
+    ///
+    /// 切换到只读模式前会先对该文件系统执行 `sync`。`path` 不是挂载点返回 `EINVAL`。
+    pub fn remount(&self, path: &Path, mut flags: MountFlags) -> FsResult<()> {
+        let components = Self::normalize(path)?;
+        let key = Self::key(&components);
+        let mount = self.mounts.read().get(&key).cloned().ok_or(FsError::Invalid)?;
+        if flags.read_only() {
+            mount.fs().sync()?;
+        }
+        flags.set_remount(false);
+        mount.flags.store(flags.into(), Ordering::Release);
+        Ok(())
+    }
+
+    /// 卸载 `path` 上的挂载。
+    ///
+    /// 卸载前先同步该文件系统。`path` 不是挂载点返回 `EINVAL`；存在子挂载
+    /// 或仍有经该挂载打开的文件时返回 `EBUSY`。
+    pub fn umount(&self, path: &Path) -> FsResult<()> {
+        let components = Self::normalize(path)?;
+        let key = Self::key(&components);
+
+        let mount = self.mounts.read().get(&key).cloned().ok_or(FsError::Invalid)?;
+        self.check_unmountable(&mount)?;
+        mount.fs().sync()?;
+
+        let mut mounts = self.mounts.write();
+        match mounts.get(&key) {
+            Some(current) if Arc::ptr_eq(current, &mount) => {}
+            _ => return Err(FsError::Invalid),
+        }
+        // 同步期间未持锁，重新确认忙状态。
+        if mounts.values().any(|m| m.is_strictly_under(&components)) || mount.open_files() > 0 {
+            return Err(FsError::Busy);
+        }
+        mounts.remove(&key);
+        Ok(())
+    }
+
+    fn check_unmountable(&self, mount: &Mount) -> FsResult<()> {
+        let mounts = self.mounts.read();
+        if mounts.values().any(|m| m.is_strictly_under(&mount.components)) {
+            return Err(FsError::Busy);
+        }
+        if mount.open_files() > 0 {
+            return Err(FsError::Busy);
+        }
+        Ok(())
+    }
+
+    /// 当前所有挂载的信息（按挂载路径字典序，父挂载先于子挂载）。
+    pub fn mounts(&self) -> Vec<MountInfo> {
+        self.mounts
+            .read()
+            .values()
+            .map(|m| MountInfo {
+                source: m.source.clone(),
+                path: m.path.clone(),
+                fs_type: String::from(m.fs().fs_type()),
+                read_only: m.flags().read_only(),
+            })
+            .collect()
+    }
+
+    /// 查找 `path` 所在的挂载及其在该文件系统内的路径。
+    pub fn lookup_mount(&self, path: &Path) -> FsResult<(Arc<Mount>, PathBuf)> {
+        let components = Self::normalize(path)?;
+        self.resolve(&components)
+    }
+
+    /// 校验挂载点：存在则必须是目录；不存在则要求父目录存在（虚拟挂载点）。
+    fn check_mount_point(&self, components: &[String]) -> FsResult<()> {
+        let Some((_, parent)) = components.split_last() else {
+            return Ok(()); // 根挂载：无需父文件系统。
+        };
+        match self.stat_components(components) {
+            Ok(stat) if stat.mode.file_type() == FileType::DIR => Ok(()),
+            Ok(_) => Err(FsError::NotDir),
+            Err(FsError::NotFound) => match self.stat_components(parent) {
+                Ok(stat) if stat.mode.file_type() == FileType::DIR => Ok(()),
+                Ok(_) => Err(FsError::NotDir),
+                // 父路径上还没有任何文件系统（如尚未挂载根）：允许先挂子树。
+                Err(FsError::NotFound) if self.covering_mount(parent).is_none() => Ok(()),
+                Err(err) => Err(err),
+            },
+            Err(err) => Err(err),
+        }
+    }
+
+    fn stat_components(&self, components: &[String]) -> FsResult<Stat> {
+        let (mount, relative) = self.resolve(components)?;
+        mount.fs().stat(&relative)
+    }
+
+    // ===== 路径解析 =====
+
+    /// 词法规范化绝对路径为分量列表：跳过空段与 `.`，`..` 回退一级
+    /// （根目录的 `..` 仍是根目录）。
+    fn normalize(path: &Path) -> FsResult<Vec<String>> {
         if !path.is_absolute() {
             return Err(FsError::Invalid);
         }
-        let path = path.as_str().trim_end_matches('/');
-        Ok(if path.is_empty() {
-            String::from("/")
-        } else {
-            String::from(path)
-        })
+        let mut components: Vec<String> = Vec::new();
+        for part in path.as_str().split('/') {
+            match part {
+                "" | "." => {}
+                ".." => {
+                    components.pop();
+                }
+                name => components.push(String::from(name)),
+            }
+        }
+        Ok(components)
+    }
+
+    /// 分量列表 → 挂载表键（`[]` → `"/"`、`["a", "b"]` → `"/a/b"`）。
+    fn key(components: &[String]) -> String {
+        let path = Self::relative_path(components);
+        path.into_string()
     }
 
     fn root_dir_entry(path: &str, stat: &Stat) -> Arc<Dentry> {
@@ -396,43 +784,47 @@ impl Vfs {
         })
     }
 
-    /// 解析路径，返回最长匹配挂载点、文件系统和文件系统内路径。
-    fn resolve(&self, path: &Path) -> FsResult<(Arc<dyn FileSystem>, PathBuf)> {
-        if !path.is_absolute() {
-            return Err(FsError::Invalid);
-        }
-
-        let components = Self::components(path.as_str());
-        let mounts = self.mount_table.read();
-
-        // 在所有挂载键中选出「按分量是查询路径前缀」且分量数最多的一个。
-        let mut best: Option<(usize, Arc<MountEntry>)> = None;
-        for (key, entry) in mounts.iter() {
-            let key_components = Self::components(key);
-            if key_components.len() <= components.len()
-                && components[..key_components.len()] == key_components[..]
-                && best
-                    .as_ref()
-                    .is_none_or(|(len, _)| key_components.len() > *len)
-            {
-                best = Some((key_components.len(), entry.clone()));
-            }
-        }
-
-        let Some((len, mount)) = best else {
-            return Err(FsError::NotFound);
-        };
-
-        let relative = Self::relative_path(&components[len..]);
-        Ok((mount.superblock.fs.clone(), relative))
+    /// 选出覆盖 `components` 的最长前缀挂载。
+    fn covering_mount(&self, components: &[String]) -> Option<Arc<Mount>> {
+        self.mounts
+            .read()
+            .values()
+            .filter(|m| components.starts_with(&m.components))
+            .max_by_key(|m| m.components.len())
+            .cloned()
     }
 
-    /// 把路径拆成挂载键分量：跳过分隔符产生的空段，`.` / `..` 作为
-    /// 字面分量保留（`"/"` → `[]`、`"/a/b"` → `["a", "b"]`）。
-    fn components(path: &str) -> Vec<String> {
-        path.split('/')
-            .filter(|s| !s.is_empty())
-            .map(String::from)
+    /// 解析规范化路径，返回最长匹配挂载和文件系统内路径。
+    fn resolve(&self, components: &[String]) -> FsResult<(Arc<Mount>, PathBuf)> {
+        let mount = self.covering_mount(components).ok_or(FsError::NotFound)?;
+        let relative = Self::relative_path(&components[mount.components.len()..]);
+        Ok((mount, relative))
+    }
+
+    /// `components` 恰好是某个挂载点时返回该挂载。
+    fn mount_at(&self, components: &[String]) -> Option<Arc<Mount>> {
+        self.mounts.read().get(&Self::key(components)).cloned()
+    }
+
+    /// 是否存在严格位于 `components` 之下的挂载。
+    fn has_mounts_under(&self, components: &[String]) -> bool {
+        self.mounts
+            .read()
+            .values()
+            .any(|m| m.is_strictly_under(components))
+    }
+
+    /// 直接挂在目录 `components` 下的挂载点，作为目录项返回。
+    fn child_mount_entries(&self, components: &[String]) -> Vec<DirEntry> {
+        self.mounts
+            .read()
+            .values()
+            .filter(|m| m.components.len() == components.len() + 1 && m.is_strictly_under(components))
+            .map(|m| DirEntry {
+                ino: m.superblock.root.inode.ino,
+                name: m.components.last().cloned().unwrap_or_default(),
+                file_type: FileType::DIR,
+            })
             .collect()
     }
 
@@ -450,17 +842,18 @@ impl Vfs {
         PathBuf::from(path)
     }
 
-    /// 在两个路径属于同一文件系统时执行操作，否则返回 `EXDEV`。
-    fn same_filesystem<T, F>(&self, old: &Path, new: &Path, operation: F) -> FsResult<T>
-    where
-        F: FnOnce(&dyn FileSystem, &Path, &Path) -> FsResult<T>,
-    {
-        let (old_fs, old_path) = self.resolve(old)?;
-        let (new_fs, new_path) = self.resolve(new)?;
-        if !Arc::ptr_eq(&old_fs, &new_fs) {
+    /// 两个路径属于同一挂载时，返回该挂载与两个文件系统内路径，否则 `EXDEV`。
+    fn same_mount(
+        &self,
+        old: &[String],
+        new: &[String],
+    ) -> FsResult<(Arc<Mount>, PathBuf, PathBuf)> {
+        let (old_mount, old_path) = self.resolve(old)?;
+        let (new_mount, new_path) = self.resolve(new)?;
+        if !Arc::ptr_eq(&old_mount, &new_mount) {
             return Err(FsError::CrossDevice);
         }
-        operation(old_fs.as_ref(), &old_path, &new_path)
+        Ok((old_mount, old_path, new_path))
     }
 }
 
@@ -472,53 +865,113 @@ impl Default for Vfs {
 
 impl FileSystem for Vfs {
     fn open(&self, path: &Path, flags: OpenFlags, mode: Mode) -> FsResult<File> {
-        let (fs, relative) = self.resolve(path)?;
-        fs.open(&relative, flags, mode)
+        let components = Self::normalize(path)?;
+        let (mount, relative) = self.resolve(&components)?;
+        if flags.can_write() || flags.create() || flags.truncate() {
+            mount.check_writable()?;
+        }
+
+        let mut file = mount.fs().open(&relative, flags, mode)?;
+        if file.dentry.inode.mode.file_type() == FileType::DIR {
+            let mount_points = self.child_mount_entries(&components);
+            if !mount_points.is_empty() {
+                file.ops = Arc::new(MountDirOps {
+                    inner: file.ops.clone(),
+                    mount_points,
+                    state: RwLock::new(MergeState::default()),
+                });
+            }
+        }
+        file.mount = Some(MountRef::new(mount));
+        Ok(file)
     }
 
     fn stat(&self, path: &Path) -> FsResult<Stat> {
-        let (fs, relative) = self.resolve(path)?;
-        fs.stat(&relative)
+        let components = Self::normalize(path)?;
+        self.stat_components(&components)
     }
 
     fn mkdir(&self, path: &Path, mode: Mode) -> FsResult<()> {
-        let (fs, relative) = self.resolve(path)?;
-        fs.mkdir(&relative, mode)
+        let components = Self::normalize(path)?;
+        if self.mount_at(&components).is_some() {
+            return Err(FsError::AlreadyExists);
+        }
+        let (mount, relative) = self.resolve(&components)?;
+        mount.check_writable()?;
+        mount.fs().mkdir(&relative, mode)
     }
 
     fn unlink(&self, path: &Path) -> FsResult<()> {
-        let (fs, relative) = self.resolve(path)?;
-        fs.unlink(&relative)
+        let components = Self::normalize(path)?;
+        if self.mount_at(&components).is_some() {
+            return Err(FsError::Busy);
+        }
+        let (mount, relative) = self.resolve(&components)?;
+        mount.check_writable()?;
+        mount.fs().unlink(&relative)
     }
 
     fn rmdir(&self, path: &Path) -> FsResult<()> {
-        let (fs, relative) = self.resolve(path)?;
-        fs.rmdir(&relative)
+        let components = Self::normalize(path)?;
+        if self.mount_at(&components).is_some() {
+            return Err(FsError::Busy);
+        }
+        let (mount, relative) = self.resolve(&components)?;
+        mount.check_writable()?;
+        mount.fs().rmdir(&relative)
     }
 
     fn rename(&self, old: &Path, new: &Path) -> FsResult<()> {
-        self.same_filesystem(old, new, |fs, old, new| fs.rename(old, new))
+        let old = Self::normalize(old)?;
+        let new = Self::normalize(new)?;
+        // 挂载表以路径为键：挂载点自身及其祖先目录都不能被移动。
+        if self.mount_at(&old).is_some()
+            || self.mount_at(&new).is_some()
+            || self.has_mounts_under(&old)
+        {
+            return Err(FsError::Busy);
+        }
+        let (mount, old_path, new_path) = self.same_mount(&old, &new)?;
+        mount.check_writable()?;
+        mount.fs().rename(&old_path, &new_path)
     }
 
     fn link(&self, old: &Path, new: &Path) -> FsResult<()> {
-        self.same_filesystem(old, new, |fs, old, new| fs.link(old, new))
+        let old = Self::normalize(old)?;
+        let new = Self::normalize(new)?;
+        if self.mount_at(&new).is_some() {
+            return Err(FsError::AlreadyExists);
+        }
+        let (mount, old_path, new_path) = self.same_mount(&old, &new)?;
+        mount.check_writable()?;
+        mount.fs().link(&old_path, &new_path)
     }
 
     fn symlink(&self, target: &str, linkpath: &Path) -> FsResult<()> {
-        let (fs, relative) = self.resolve(linkpath)?;
-        fs.symlink(target, &relative)
+        let components = Self::normalize(linkpath)?;
+        if self.mount_at(&components).is_some() {
+            return Err(FsError::AlreadyExists);
+        }
+        let (mount, relative) = self.resolve(&components)?;
+        mount.check_writable()?;
+        mount.fs().symlink(target, &relative)
     }
 
     fn readlink(&self, path: &Path) -> FsResult<PathBuf> {
-        let (fs, relative) = self.resolve(path)?;
-        fs.readlink(&relative)
+        let components = Self::normalize(path)?;
+        let (mount, relative) = self.resolve(&components)?;
+        mount.fs().readlink(&relative)
     }
 
     fn sync(&self) -> FsResult<()> {
-        let super_blocks = self.super_blocks.read().clone();
-        for superblock in super_blocks {
-            superblock.fs.sync()?;
+        let mounts: Vec<Arc<Mount>> = self.mounts.read().values().cloned().collect();
+        for mount in mounts {
+            mount.fs().sync()?;
         }
         Ok(())
+    }
+
+    fn fs_type(&self) -> &str {
+        "vfs"
     }
 }

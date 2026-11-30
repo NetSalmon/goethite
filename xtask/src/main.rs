@@ -54,6 +54,7 @@ const HOST_CRATES: &[&str] = &[
     "goethite-stack",
     "goethite-sync",
     "goethite-test",
+    "goethite-tmpfs",
 ];
 
 fn main() {

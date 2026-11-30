@@ -1,4 +1,4 @@
-# goethite
+# <img src="assets/logo.svg" alt="Goethite logo" height="38" align="absmiddle" /> Goethite
 
 当前开发进度、验证结果和接续路线见 [STATUS.md](STATUS.md)。
 

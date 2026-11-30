@@ -309,7 +309,24 @@ pub trait SyscallOps {
     fn yield_now() -> SysResult<()> {
         Err(PosixErrno::ENOSYS)
     }
+
+    /// 关机与重启
+    /// 只有当`magic1`等于`0xfee1dead`且`magic2`等于`0x00114514`时`reboot`才会被执行
+    fn reboot(magic1: u32, magic2: u32, command: RebootCommand) -> SysResult<()> {
+        Err(PosixErrno::ENOSYS)
+    }
 }
+
+numeric! {
+    pub enum RebootCommand: u32 {
+        SHUTDOWN = 0x67676767,
+        COLD_REBOOT = 0x91781313,
+        WARM_REBOOT = 0x1919810A,
+    }
+}
+
+pub const REBOOT_MAGIC1: u32 = 0xFEE1DEAD;
+pub const REBOOT_MAGIC2: u32 = 0x00114514;
 
 numeric! {
     pub enum Syscall : u64 {
@@ -327,5 +344,6 @@ numeric! {
         EXIT = 11,
         WAIT = 12,
         YIELD = 13,
+        REBOOT = 14,
     }
 }

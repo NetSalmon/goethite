@@ -6,3 +6,5 @@
 /.rule
 /.fuckucoderc.json
 /workspace
+__pycache__/
+*.pyc

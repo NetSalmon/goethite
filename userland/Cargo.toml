@@ -46,3 +46,9 @@ name = "echo"
 test = false
 bench = false
 doctest = false
+
+[[bin]]
+name = "reboot"
+test = false
+bench = false
+doctest = false
