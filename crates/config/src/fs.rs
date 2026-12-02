@@ -5,7 +5,7 @@
 pub const PATH_SEPARATOR: &str = "/";
 
 /// 文件类型掩码：mode 高 4 位（bits 15..12），对应 POSIX `S_IFMT`。
-pub const S_IFMT: u16 = 0o170000;
+pub const FILE_TYPE_MASK: u16 = 0o170000;
 
 /// MINIX v1 超级块位于磁盘第 1 块（偏移 1024 字节）。
 pub const SUPERBLOCK_OFFSET: usize = 1024;

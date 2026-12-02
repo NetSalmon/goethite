@@ -17,7 +17,7 @@ use alloc::{
 };
 use core::ptr;
 
-use goethite_config::{PAGE_SIZE, USER_STACK_LOWER_BOUND, USER_STACK_SIZE, USER_STACK_TOP, align};
+use goethite_config::{PAGE_SIZE, USER_STACK_LOWER_BOUND, USER_STACK_SIZE, USER_STACK_TOP, align_up};
 use goethite_elf::{ElfError, ElfHeader, ProgramHeader, ProgramType};
 use goethite_fs::{Path, error::FsError};
 use goethite_riscv64::{
@@ -31,9 +31,10 @@ use crate::{
     fs,
     mm::{page_table::PageTableEntryFlags, stack::Stack},
     proc::{
-        Context, Task, TaskId, TaskStatus, alloc_tid,
+        Context, Task, TaskId, TaskStatus, alloc_task_id,
+        credential::Credential,
         schedule::SCHEDULER,
-        vma::{LoadSegment, MemorySetError, MemorySet, Vma, VmaKind},
+        vma::{LoadSegment, MemorySet, MemorySetError, Vma, VmaKind},
     },
 };
 
@@ -45,7 +46,7 @@ pub enum ExecError {
     Elf(#[from] ElfError),
     /// 地址空间构建失败（物理帧分配或页表映射）。
     #[error(transparent)]
-    MemSet(#[from] MemorySetError),
+    MemorySet(#[from] MemorySetError),
     /// ELF 中没有任何 `PT_LOAD` 段。
     #[error("no loadable segment in ELF")]
     NoLoadableSegment,
@@ -74,8 +75,8 @@ struct SegmentPlan {
     vaddr: usize,
     /// 向下页对齐后的虚拟地址，即 [`LoadSegment::vaddr`]。
     vaddr_aligned: usize,
-    /// 页对齐后的内存跨度（含 `p_vaddr` 的页内偏移），即 [`LoadSegment::memsz`]。
-    memsz: usize,
+    /// 页对齐后的内存跨度（含 `p_vaddr` 的页内偏移），即 [`LoadSegment::memory_size`]。
+    memory_size: usize,
     /// 段在文件中的字节偏移（`p_offset`）。
     file_offset: usize,
     /// 段在文件中的字节大小（`p_filesz`）。
@@ -109,7 +110,7 @@ pub struct LoadedImage {
 /// - [`ExecError::ProgramHeaderOutOfBounds`] / [`ExecError::SegmentOutOfBounds`]：
 ///   程序头表或段数据越出缓冲区。
 /// - [`ExecError::InvalidSegment`]：`p_filesz > p_memsz`。
-/// - [`ExecError::MemSet`]：物理帧分配或页表映射失败。
+/// - [`ExecError::MemorySet`]：物理帧分配或页表映射失败。
 pub fn load_elf(buffer: &[u8]) -> Result<LoadedImage, ExecError> {
     let header = ElfHeader::try_from(buffer)?;
     header.validate()?;
@@ -120,7 +121,7 @@ pub fn load_elf(buffer: &[u8]) -> Result<LoadedImage, ExecError> {
         .iter()
         .map(|plan| LoadSegment {
             vaddr: VirtualAddr::from(plan.vaddr_aligned),
-            memsz: plan.memsz,
+            mem_size: plan.memory_size,
             file_offset: plan.file_offset,
             perms: plan.perms,
             kind: plan.kind,
@@ -148,7 +149,7 @@ pub fn load_elf(buffer: &[u8]) -> Result<LoadedImage, ExecError> {
 fn plan_segments(header: &ElfHeader, buffer: &[u8]) -> Result<Vec<SegmentPlan>, ExecError> {
     let ph_offset = header.program_header_offset as usize;
     let ph_entry_size = header.program_header_entry_size as usize;
-    let ph_num = header.program_header_num as usize;
+    let ph_num = header.program_header_count as usize;
 
     let mut plans = Vec::new();
 
@@ -168,13 +169,13 @@ fn plan_segments(header: &ElfHeader, buffer: &[u8]) -> Result<Vec<SegmentPlan>, 
             .ok_or(ExecError::ProgramHeaderOutOfBounds)?;
         let ph = ProgramHeader::try_from(bytes)?;
 
-        if ph.r#type != ProgramType::LOAD {
+        if ph.program_type != ProgramType::LOAD {
             continue;
         }
 
         let file_offset = ph.offset as usize;
         let file_size = ph.file_size as usize;
-        let mem_size = ph.mem_size as usize;
+        let mem_size = ph.memory_size as usize;
         let vaddr = ph.virtual_addr as usize;
 
         if file_size > mem_size {
@@ -195,8 +196,8 @@ fn plan_segments(header: &ElfHeader, buffer: &[u8]) -> Result<Vec<SegmentPlan>, 
         let span = mem_size
             .checked_add(delta)
             .ok_or(ExecError::AddressOverflow)?;
-        let memsz = align(span, PAGE_SIZE);
-        if memsz == 0 {
+        let memory_size = align_up(span, PAGE_SIZE);
+        if memory_size == 0 {
             continue;
         }
 
@@ -218,7 +219,7 @@ fn plan_segments(header: &ElfHeader, buffer: &[u8]) -> Result<Vec<SegmentPlan>, 
         plans.push(SegmentPlan {
             vaddr,
             vaddr_aligned,
-            memsz,
+            memory_size,
             file_offset,
             file_size,
             perms,
@@ -308,7 +309,7 @@ fn copy_to_vma(vma: &Vma, user_vaddr: usize, data: &[u8]) {
 pub fn load_task_image(
     path: &Path,
     mut args: Vec<String>,
-    envp: &BTreeMap<String, String>,
+    env: &BTreeMap<String, String>,
 ) -> Result<(MemorySet, Context), ExecError> {
     let buffer = fs::read_file(path.as_str())?;
     let mut loaded = load_elf(&buffer)?;
@@ -322,7 +323,7 @@ pub fn load_task_image(
         .set_dirty(true)
         .build();
 
-    loaded.memory_set.add_anon(
+    loaded.memory_set.add_anonymous_vma(
         VirtualAddr::from(USER_STACK_LOWER_BOUND),
         USER_STACK_SIZE,
         stack_perms,
@@ -341,7 +342,7 @@ pub fn load_task_image(
     }
 
     let argv_strs: Vec<&str> = args.iter().map(String::as_str).collect();
-    let env_strs: Vec<(&str, &str)> = envp.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let env_strs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
 
     let auxv = [
         (AT_PAGESZ, PAGE_SIZE as u64),
@@ -392,14 +393,14 @@ pub fn load_task_image(
     Ok((loaded.memory_set, context))
 }
 
-pub fn try_execve(
+pub fn try_spawn_elf(
     path: Path,
     args: Vec<String>,
-    envp: BTreeMap<String, String>,
+    env: BTreeMap<String, String>,
 ) -> Result<TaskId, ExecError> {
-    let (memory_set, context) = load_task_image(&path, args, &envp)?;
-    let tgid = memory_set.tgid;
-    let tid = alloc_tid(tgid).ok_or(ExecError::MemSet(MemorySetError::IdExhausted))?;
+    let (memory_set, context) = load_task_image(&path, args, &env)?;
+    let tgid = memory_set.task_group_id;
+    let tid = alloc_task_id(tgid).ok_or(ExecError::MemorySet(MemorySetError::IdExhausted))?;
 
     let task = Task {
         task_id: tid,
@@ -408,12 +409,13 @@ pub fn try_execve(
         children: vec![],
         memory_set: Arc::new(SpinLock::new(memory_set)),
         status: TaskStatus::Ready,
-        file_desc: Arc::new(SpinLock::new(
+        files: Arc::new(SpinLock::new(
             fs::default_stdio().expect("failed to initialize stdio file descriptors"),
         )),
         priority: 0,
         stack: Stack::new(),
         context,
+        credential: Credential::root(),
     };
 
     SCHEDULER.lock().insert_task(task);
@@ -421,6 +423,6 @@ pub fn try_execve(
     Ok(tid)
 }
 
-pub fn execve(path: Path, args: Vec<String>, envp: BTreeMap<String, String>) -> TaskId {
-    try_execve(path, args, envp).unwrap()
+pub fn spawn_elf(path: Path, args: Vec<String>, env: BTreeMap<String, String>) -> TaskId {
+    try_spawn_elf(path, args, env).unwrap()
 }

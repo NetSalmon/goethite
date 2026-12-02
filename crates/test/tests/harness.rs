@@ -1,4 +1,4 @@
-use goethite_test::{TestFailure, TestSuite, TestSummary, current_test, run_suites_with_filter};
+use goethite_test::{TestFailure, TestSuite, TestSummary, current_test, run_suites_to};
 
 mod sample_suite {
     use goethite_test::{assert, assert_eq, assert_matches, assert_ne, test_suite};
@@ -40,7 +40,7 @@ fn failure_truncates_on_utf8_boundary_and_formats_location() {
 #[test]
 fn run_suites_reports_passed_failed_and_ignored() {
     let mut output = String::new();
-    let summary = run_suites_with_filter(&[sample_suite::suite()], None, &mut output);
+    let summary = run_suites_to(&[sample_suite::suite()], None, &mut output);
 
     assert_eq!(
         summary,
@@ -63,7 +63,7 @@ fn run_suites_reports_passed_failed_and_ignored() {
 #[test]
 fn filter_selects_matching_tests_by_name_or_suite() {
     let mut output = String::new();
-    let summary = run_suites_with_filter(
+    let summary = run_suites_to(
         &[sample_suite::suite()],
         Some("passing_assertions"),
         &mut output,
@@ -83,7 +83,11 @@ fn filter_selects_matching_tests_by_name_or_suite() {
 
     let empty = TestSuite::new("other_suite", &[]);
     let mut output = String::new();
-    let summary = run_suites_with_filter(&[empty, sample_suite::suite()], Some("skipped"), &mut output);
+    let summary = run_suites_to(
+        &[empty, sample_suite::suite()],
+        Some("skipped"),
+        &mut output,
+    );
     assert_eq!(
         summary,
         TestSummary {

@@ -185,7 +185,7 @@ struct FlatAlloc<T: Id> {
     start: T,
     end: T,
     /// 已分配（扁平路径分配的单个 ID）计数；不含被 major 划走的块。
-    inuse: usize,
+    in_use: usize,
     /// 空闲区间表（半开区间 `[start, end)`）。
     ranges: BTreeMap<T, T>,
 }
@@ -199,7 +199,7 @@ impl<T: Id> FlatAlloc<T> {
         Self {
             start: range.start,
             end: range.end,
-            inuse: 0,
+            in_use: 0,
             ranges: map,
         }
     }
@@ -213,7 +213,7 @@ impl<T: Id> FlatAlloc<T> {
     }
 
     fn used(&self) -> usize {
-        self.inuse
+        self.in_use
     }
 
     fn available(&self) -> usize {
@@ -258,7 +258,7 @@ impl<T: Id> FlatAlloc<T> {
             return None;
         }
         let (id, end) = self.ranges.pop_first()?;
-        self.inuse += 1;
+        self.in_use += 1;
         if let Some(next) = id.next()
             && next < end
         {
@@ -289,7 +289,7 @@ impl<T: Id> FlatAlloc<T> {
         {
             self.ranges.insert(next, end);
         }
-        self.inuse += 1;
+        self.in_use += 1;
         Ok(())
     }
 
@@ -301,7 +301,7 @@ impl<T: Id> FlatAlloc<T> {
             return Err(IdAllocError::AlreadyFree);
         }
         insert_free_range(&mut self.ranges, id);
-        self.inuse -= 1;
+        self.in_use -= 1;
         Ok(())
     }
 
@@ -355,7 +355,7 @@ impl<T: Id> FlatAlloc<T> {
     fn reset(&mut self, range: Range<T>) {
         self.start = range.start;
         self.end = range.end;
-        self.inuse = 0;
+        self.in_use = 0;
         self.ranges.clear();
         if range.start < range.end {
             self.ranges.insert(range.start, range.end);
@@ -429,7 +429,7 @@ impl<T: Id, const N: usize> IdAlloc<T, N> {
     }
 
     /// 计算 `id` 所属 major 的基址（低 `N` 位清零）。
-    fn token_base(id: T) -> T {
+    fn major_base(id: T) -> T {
         T::from_bits(id.to_bits() & !low_mask(N))
     }
 
@@ -470,7 +470,7 @@ impl<T: Id, const N: usize> IdAlloc<T, N> {
         if !self.flat.contains(id) {
             return false;
         }
-        let base = Self::token_base(id);
+        let base = Self::major_base(id);
         if let Some(slot) = self.majors.get(&base) {
             slot.inner.is_allocated(id)
         } else {
@@ -501,7 +501,7 @@ impl<T: Id, const N: usize> IdAlloc<T, N> {
         if !self.flat.contains(id) {
             return Err(IdAllocError::OutOfRange);
         }
-        let base = Self::token_base(id);
+        let base = Self::major_base(id);
         if let Some(slot) = self.majors.get_mut(&base) {
             slot.inner.alloc_at(id)
         } else {
@@ -514,7 +514,7 @@ impl<T: Id, const N: usize> IdAlloc<T, N> {
         if !self.flat.contains(id) {
             return Err(IdAllocError::OutOfRange);
         }
-        let base = Self::token_base(id);
+        let base = Self::major_base(id);
         if let Some(slot) = self.majors.get_mut(&base) {
             slot.inner.dealloc(id)
         } else {

@@ -19,7 +19,8 @@ pub mod sync;
 use core::sync::atomic::{AtomicPtr, Ordering};
 
 pub use goethite_abi::{
-    Fd, ForkFlags, PosixErrno, REBOOT_MAGIC1, REBOOT_MAGIC2, RebootCommand, SysResult, SyscallOps,
+    Fd, ForkFlags, IPC_PRIVATE, IpcFlags, IpcControlCommand, IpcPermissions, MessageFlags, MessageQueueStat, PosixErrno,
+    REBOOT_MAGIC1, REBOOT_MAGIC2, RebootCommand, SyscallResult, SyscallOps,
 };
 pub use goethite_stack::{
     AT_BASE, AT_BASE_PLATFORM, AT_CLKTCK, AT_EGID, AT_ENTRY, AT_EUID, AT_EXECFD, AT_EXECFN,
@@ -27,7 +28,6 @@ pub use goethite_stack::{
     AT_PHENT, AT_PHNUM, AT_PLATFORM, AT_RANDOM, AT_SECURE, AT_SYSINFO, AT_SYSINFO_EHDR, AT_UID,
     ArgsIter, AuxEntry, AuxvIter, EnvIter, Error as StackError, StackRef,
 };
-
 #[cfg(target_arch = "riscv64")]
 pub use goethite_syscall::Syscalls;
 

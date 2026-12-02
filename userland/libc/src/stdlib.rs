@@ -10,7 +10,10 @@ pub unsafe extern "C" fn atoi(nptr: *const c_char) -> c_int {
     }
     let mut i = 0usize;
     unsafe {
-        while matches!(*nptr.add(i) as u8, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
+        while matches!(
+            *nptr.add(i) as u8,
+            b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c
+        ) {
             i += 1;
         }
         let mut neg = false;

@@ -14,7 +14,7 @@ use goethite_config::SECTOR_SIZE;
 use goethite_fs::{
     error::{FsError, FsResult},
     path::{Path, PathBuf},
-    types::{FileType, Mode},
+    types::{FileType, FileMode},
     vfs::{
         DirEntry, File, FileSystem, OpenFlags, Stat,
         file_ops::{FileOps, Whence},
@@ -22,28 +22,28 @@ use goethite_fs::{
 };
 
 use crate::device::{
-    DEVICE_MANAGER, DeviceError, DeviceNode, FileType as DevFileType, Mode as DevMode,
+    DEVICE_MANAGER, DeviceError, DeviceNode, FileType as DevFileType, FileMode as DevMode,
     desc::DeviceId,
 };
 
 /// devfs 根目录固定 inode 号；设备节点 inode 号从 `2` 起按 `DeviceId` 映射。
-const ROOT_INO: u64 = 1;
+const ROOT_INODE_ID: u64 = 1;
 
-fn device_ino(id: DeviceId) -> u64 {
+fn device_inode_id(id: DeviceId) -> u64 {
     (*id) as u64 + 2
 }
 
-fn convert_mode(mode: DevMode) -> Mode {
-    Mode::from(*mode)
+fn convert_mode(mode: DevMode) -> FileMode {
+    FileMode::from(*mode)
 }
 
 fn convert_file_type(ft: DevFileType) -> FileType {
     FileType::from(ft.0)
 }
 
-fn root_mode() -> Mode {
-    Mode::builder()
-        .set_file_type(FileType::DIR)
+fn root_mode() -> FileMode {
+    FileMode::builder()
+        .set_file_type(FileType::DIRECTORY)
         .set_user_read(true)
         .set_user_write(true)
         .set_user_execute(true)
@@ -54,12 +54,12 @@ fn root_mode() -> Mode {
         .build()
 }
 
-fn map_device_err(err: DeviceError) -> FsError {
+fn map_device_error(err: DeviceError) -> FsError {
     match err {
         DeviceError::Unsupported => FsError::Unsupported,
         DeviceError::NotFound => FsError::NotFound,
         DeviceError::AllocFailed => FsError::OutOfMemory,
-        DeviceError::InvalidMajor | DeviceError::MajorInUse => FsError::Invalid,
+        DeviceError::InvalidMajor | DeviceError::MajorInUse => FsError::InvalidArgument,
         DeviceError::Io | DeviceError::NotReady => FsError::Io,
     }
 }
@@ -76,7 +76,7 @@ impl DeviceFs {
     /// 解析相对 devfs 根目录的路径：
     /// - `/` → `Ok(None)`（根目录本身）
     /// - `/<name>` → `Ok(Some(name))`（单级设备名）
-    /// - 多级路径（如 `/a/b`）→ `Err(FsError::NotFound)` 或 `Err(FsError::NotDir)`
+    /// - 多级路径（如 `/a/b`）→ `Err(FsError::NotFound)` 或 `Err(FsError::NotDirectory)`
     fn parse_path(path: &Path) -> FsResult<Option<&str>> {
         let mut parts = path.as_str().split('/').filter(|s| !s.is_empty());
         let Some(first) = parts.next() else {
@@ -85,7 +85,7 @@ impl DeviceFs {
         if parts.next().is_some() {
             // 第一级若存在则是设备文件（非目录），返回 ENOTDIR；否则 ENOENT。
             if !DEVICE_MANAGER.read().by_name(first).is_empty() {
-                return Err(FsError::NotDir);
+                return Err(FsError::NotDirectory);
             }
             return Err(FsError::NotFound);
         }
@@ -103,17 +103,17 @@ impl DeviceFs {
 }
 
 impl FileSystem for DeviceFs {
-    fn open(&self, path: &Path, flags: OpenFlags, _mode: Mode) -> FsResult<File> {
+    fn open(&self, path: &Path, flags: OpenFlags, _mode: FileMode) -> FsResult<File> {
         let Some(name) = Self::parse_path(path)? else {
             if flags.can_write() {
-                return Err(FsError::IsDir);
+                return Err(FsError::IsDirectory);
             }
-            let ops: Arc<dyn FileOps> = Arc::new(DevDirOps::snapshot());
-            return Ok(File::from_ops("/", ROOT_INO, root_mode(), ops, flags));
+            let ops: Arc<dyn FileOps> = Arc::new(DeviceDirOps::snapshot());
+            return Ok(File::from_ops("/", ROOT_INODE_ID, root_mode(), ops, flags));
         };
 
         if flags.directory() {
-            return Err(FsError::NotDir);
+            return Err(FsError::NotDirectory);
         }
 
         let node = Self::lookup_node(name)?;
@@ -122,7 +122,7 @@ impl FileSystem for DeviceFs {
         }
 
         let mode = convert_mode(node.mode);
-        let ino = device_ino(node.id);
+        let ino = device_inode_id(node.id);
         let node_name = node.name.clone();
         let ops: Arc<dyn FileOps> = Arc::new(DeviceFileOps { node, flags });
         Ok(File::from_ops(&node_name, ino, mode, ops, flags))
@@ -131,11 +131,12 @@ impl FileSystem for DeviceFs {
     fn stat(&self, path: &Path) -> FsResult<Stat> {
         let Some(name) = Self::parse_path(path)? else {
             return Ok(Stat {
-                ino: ROOT_INO,
+                device_id: 0,
+                inode_id: ROOT_INODE_ID,
                 mode: root_mode(),
                 size: 0,
-                nlinks: 2,
-                mtime: 0,
+                link_count: 2,
+                modified_time: 0,
                 uid: 0,
                 gid: 0,
             });
@@ -143,17 +144,18 @@ impl FileSystem for DeviceFs {
 
         let node = Self::lookup_node(name)?;
         Ok(Stat {
-            ino: device_ino(node.id),
+            device_id: 0,
+            inode_id: device_inode_id(node.id),
             mode: convert_mode(node.mode),
             size: 0,
-            nlinks: 1,
-            mtime: 0,
+            link_count: 1,
+            modified_time: 0,
             uid: 0,
             gid: 0,
         })
     }
 
-    fn mkdir(&self, _path: &Path, _mode: Mode) -> FsResult<()> {
+    fn create_dir(&self, _path: &Path, _mode: FileMode) -> FsResult<()> {
         Err(FsError::Unsupported)
     }
 
@@ -161,7 +163,7 @@ impl FileSystem for DeviceFs {
         Err(FsError::Unsupported)
     }
 
-    fn rmdir(&self, _path: &Path) -> FsResult<()> {
+    fn remove_dir(&self, _path: &Path) -> FsResult<()> {
         Err(FsError::Unsupported)
     }
 
@@ -177,7 +179,7 @@ impl FileSystem for DeviceFs {
         Err(FsError::Unsupported)
     }
 
-    fn readlink(&self, _path: &Path) -> FsResult<PathBuf> {
+    fn read_link(&self, _path: &Path) -> FsResult<PathBuf> {
         Err(FsError::Unsupported)
     }
 
@@ -191,19 +193,19 @@ impl FileSystem for DeviceFs {
 }
 
 /// devfs 根目录的目录遍历操作：打开时对 [`DEVICE_MANAGER`] 做一次快照。
-struct DevDirOps {
+struct DeviceDirOps {
     entries: Vec<DirEntry>,
     cursor: AtomicUsize,
 }
 
-impl DevDirOps {
+impl DeviceDirOps {
     fn snapshot() -> Self {
         let entries = DEVICE_MANAGER
             .read()
             .all()
             .into_iter()
             .map(|node| DirEntry {
-                ino: device_ino(node.id),
+                inode_id: device_inode_id(node.id),
                 name: node.name.clone(),
                 file_type: convert_file_type(node.mode.file_type()),
             })
@@ -215,7 +217,7 @@ impl DevDirOps {
     }
 }
 
-impl FileOps for DevDirOps {
+impl FileOps for DeviceDirOps {
     fn read_dir(&self) -> FsResult<Option<DirEntry>> {
         let idx = self.cursor.fetch_add(1, Ordering::Relaxed);
         Ok(self.entries.get(idx).cloned())
@@ -233,49 +235,49 @@ impl FileOps for DeviceFileOps {
         if !self.flags.can_read() {
             return Err(FsError::PermissionDenied);
         }
-        self.node.device.read(buf).map_err(map_device_err)
+        self.node.device.read(buf).map_err(map_device_error)
     }
 
     fn write(&self, buf: &[u8]) -> FsResult<usize> {
         if !self.flags.can_write() {
             return Err(FsError::PermissionDenied);
         }
-        self.node.device.write(buf).map_err(map_device_err)
+        self.node.device.write(buf).map_err(map_device_error)
     }
 
     fn read_at(&self, buf: &mut [u8], offset: u64) -> FsResult<usize> {
         if !self.flags.can_read() {
             return Err(FsError::PermissionDenied);
         }
-        if self.node.mode.file_type() == DevFileType::BLK {
+        if self.node.mode.file_type() == DevFileType::BLOCK {
             return read_block_bytes(&self.node, offset, buf);
         }
-        self.node.device.read(buf).map_err(map_device_err)
+        self.node.device.read(buf).map_err(map_device_error)
     }
 
     fn write_at(&self, buf: &[u8], offset: u64) -> FsResult<usize> {
         if !self.flags.can_write() {
             return Err(FsError::PermissionDenied);
         }
-        if self.node.mode.file_type() == DevFileType::BLK {
+        if self.node.mode.file_type() == DevFileType::BLOCK {
             return write_block_bytes(&self.node, offset, buf);
         }
-        self.node.device.write(buf).map_err(map_device_err)
+        self.node.device.write(buf).map_err(map_device_error)
     }
 
     fn seek(&self, current: u64, offset: i64, whence: Whence) -> FsResult<i64> {
-        if self.node.mode.file_type() != DevFileType::BLK {
+        if self.node.mode.file_type() != DevFileType::BLOCK {
             return Err(FsError::Unsupported);
         }
         let base = match whence {
-            Whence::SEEK_SET => 0i64,
-            Whence::SEEK_CUR => i64::try_from(current).map_err(|_| FsError::Invalid)?,
-            Whence::SEEK_END => return Err(FsError::Unsupported),
-            _ => return Err(FsError::Invalid),
+            Whence::START => 0i64,
+            Whence::CURRENT => i64::try_from(current).map_err(|_| FsError::InvalidArgument)?,
+            Whence::END => return Err(FsError::Unsupported),
+            _ => return Err(FsError::InvalidArgument),
         };
-        let target = base.checked_add(offset).ok_or(FsError::Invalid)?;
+        let target = base.checked_add(offset).ok_or(FsError::InvalidArgument)?;
         if target < 0 {
-            return Err(FsError::Invalid);
+            return Err(FsError::InvalidArgument);
         }
         Ok(target)
     }
@@ -297,7 +299,7 @@ fn read_block_bytes(node: &DeviceNode, offset: u64, buf: &mut [u8]) -> FsResult<
 
         node.device
             .read_at(sector, &mut sector_buf)
-            .map_err(map_device_err)?;
+            .map_err(map_device_error)?;
         buf[done..done + n].copy_from_slice(&sector_buf[in_sector..in_sector + n]);
 
         done += n;
@@ -323,12 +325,12 @@ fn write_block_bytes(node: &DeviceNode, offset: u64, buf: &[u8]) -> FsResult<usi
         if in_sector != 0 || n < SECTOR_SIZE {
             node.device
                 .read_at(sector, &mut sector_buf)
-                .map_err(map_device_err)?;
+                .map_err(map_device_error)?;
         }
         sector_buf[in_sector..in_sector + n].copy_from_slice(&buf[done..done + n]);
         node.device
             .write_at(sector, &sector_buf)
-            .map_err(map_device_err)?;
+            .map_err(map_device_error)?;
 
         done += n;
         pos += n;

@@ -1,3 +1,4 @@
+pub mod credential;
 pub mod exec;
 pub mod schedule;
 pub mod vma;
@@ -5,16 +6,17 @@ pub mod vma;
 use alloc::{collections::BTreeMap, rc::Weak, sync::Arc, vec::Vec};
 use core::{arch::naked_asm, mem::offset_of};
 
-use goethite_config::MAX_CPU;
+use credential::Credential;
+use goethite_config::MAX_CPUS;
 use goethite_id_alloc::{Id, IdAlloc};
 use goethite_macros::lazy;
 use goethite_riscv64::registers::Registers;
 use goethite_sync::{PerCpu, SpinLock};
 
-use crate::{fs::FileDesc, mm::stack::Stack, proc::vma::MemorySet};
+use crate::{fs::FileDescriptor, mm::stack::Stack, proc::vma::MemorySet};
 
 #[lazy]
-pub static CURRENT_TASK: PerCpu<Option<TaskId>, MAX_CPU> = PerCpu::new([None; MAX_CPU]);
+pub static CURRENT_TASK: PerCpu<Option<TaskId>, MAX_CPUS> = PerCpu::new([None; MAX_CPUS]);
 
 /// 一次上下文切换需保存 / 恢复的寄存器集合。
 #[derive(Debug, Clone)]
@@ -155,23 +157,25 @@ pub struct Task {
     pub memory_set: Arc<SpinLock<MemorySet>>,
     pub status: TaskStatus,
 
-    pub file_desc: Arc<SpinLock<Vec<Option<FileDesc>>>>,
+    pub files: Arc<SpinLock<Vec<Option<FileDescriptor>>>>,
 
     pub priority: u8,
     /// 本任务的内核栈；`Stack` 的克隆通过 `RefHandle` 共享同一段栈内存。
     pub stack: Stack,
     pub context: Context,
+
+    pub credential: Credential,
 }
 
 impl Task {
-    /// 按文件描述符编号取出已打开的 [`FileDesc`] 克隆句柄。
-    pub fn fd(&self, fd: usize) -> Option<FileDesc> {
-        self.file_desc.lock().get(fd)?.clone()
+    /// 按文件描述符编号取出已打开的 [`FileDescriptor`] 克隆句柄。
+    pub fn fd(&self, fd: usize) -> Option<FileDescriptor> {
+        self.files.lock().get(fd)?.clone()
     }
 
-    /// 为新打开的 [`FileDesc`] 分配最小可用 fd 编号。
-    pub fn alloc_fd(&self, desc: FileDesc) -> usize {
-        let mut table = self.file_desc.lock();
+    /// 为新打开的 [`FileDescriptor`] 分配最小可用 fd 编号。
+    pub fn alloc_fd(&self, desc: FileDescriptor) -> usize {
+        let mut table = self.files.lock();
         if let Some((idx, slot)) = table
             .iter_mut()
             .enumerate()
@@ -186,9 +190,9 @@ impl Task {
         }
     }
 
-    /// 关闭指定 fd，若原先已打开则返回被移除的 [`FileDesc`]。
-    pub fn close_fd(&self, fd: usize) -> Option<FileDesc> {
-        self.file_desc.lock().get_mut(fd)?.take()
+    /// 关闭指定 fd，若原先已打开则返回被移除的 [`FileDescriptor`]。
+    pub fn close_fd(&self, fd: usize) -> Option<FileDescriptor> {
+        self.files.lock().get_mut(fd)?.take()
     }
 }
 
@@ -200,7 +204,7 @@ pub enum TaskStatus {
 }
 
 impl TaskStatus {
-    pub fn runnable(&self) -> bool {
+    pub fn is_runnable(&self) -> bool {
         match self {
             TaskStatus::Ready | TaskStatus::Running => true,
             _ => false,
@@ -225,12 +229,12 @@ static TASK_ID_ALLOC: IdAlloc<TaskGroupId, TASK_ID_MINOR_BITS> =
         .expect("task id range must be aligned to 2^TASK_ID_MINOR_BITS");
 
 /// 分配一个新的进程（tgid）。
-pub fn alloc_tgid() -> Option<TaskGroupId> {
+pub fn alloc_task_group_id() -> Option<TaskGroupId> {
     TASK_ID_ALLOC.lock().alloc_major()
 }
 
 /// 在给定 tgid 内分配一个线程（tid）。
-pub fn alloc_tid(tgid: TaskGroupId) -> Option<TaskId> {
+pub fn alloc_task_id(tgid: TaskGroupId) -> Option<TaskId> {
     TASK_ID_ALLOC
         .lock()
         .alloc_minor(tgid)
@@ -238,12 +242,12 @@ pub fn alloc_tid(tgid: TaskGroupId) -> Option<TaskId> {
 }
 
 /// 释放一个 tid（自动路由到其所属 tgid 的子分配器）。
-pub fn free_tid(tid: TaskId) {
+pub fn dealloc_task_id(tid: TaskId) {
     TASK_ID_ALLOC.lock().dealloc(TaskGroupId(tid.0)).ok();
 }
 
 /// 释放整个 tgid（仅当其中已无存活线程时安全）。
-pub fn free_tgid(tgid: TaskGroupId) {
+pub fn dealloc_task_group_id(tgid: TaskGroupId) {
     TASK_ID_ALLOC.lock().dealloc_major(tgid).ok();
 }
 

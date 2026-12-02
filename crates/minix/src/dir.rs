@@ -7,7 +7,7 @@ use alloc::{
 
 use goethite_fs::device::{BlockDevice, IoResult};
 
-use super::{MinixFs, types::DirEntryRaw};
+use super::{MinixFs, types::RawDirEntry};
 
 /// 目录项：目录中的一个文件或子目录。
 #[derive(Debug, Clone)]
@@ -22,9 +22,9 @@ pub struct DirEntry {
 #[derive(Clone, Copy)]
 pub(crate) enum EntryFormat {
     /// 旧版 MINIX v1（`V1_14`）：文件名 14 字节。
-    V1_14,
+    V1Len14,
     /// 新版 MINIX v1（`V1_30`）：文件名 30 字节。
-    V1_30,
+    V1Len30,
 }
 
 /// 目录项的惰性迭代器：每次 [`Iterator::next`] 只解析一个目录项，
@@ -84,20 +84,20 @@ impl<'a, 'd, T> DirEntries<'a, 'd, T> {
     /// 解析一个目录项槽位；空闲项（`ino == 0` 或空名）返回 `None`。
     fn parse_slot(&self, chunk: &[u8]) -> Option<DirEntry> {
         match self.format {
-            EntryFormat::V1_14 => Self::parse_raw::<14>(chunk),
-            EntryFormat::V1_30 => Self::parse_raw::<30>(chunk),
+            EntryFormat::V1Len14 => Self::parse_raw::<14>(chunk),
+            EntryFormat::V1Len30 => Self::parse_raw::<30>(chunk),
         }
     }
 
     /// 按 `N` 字节文件名解析一个槽位。
     fn parse_raw<const N: usize>(chunk: &[u8]) -> Option<DirEntry> {
-        // SAFETY: `chunk` 长度由 `entry_size` 保证等于 `DirEntryRaw<N>` 的大小；
+        // SAFETY: `chunk` 长度由 `entry_size` 保证等于 `RawDirEntry<N>` 的大小；
         // `read_unaligned` 不要求对齐，可安全读取 u8 切片中的结构体。
-        let entry = unsafe { (chunk.as_ptr() as *const DirEntryRaw<N>).read_unaligned() };
+        let entry = unsafe { (chunk.as_ptr() as *const RawDirEntry<N>).read_unaligned() };
 
         let name = entry.name.to_string();
-        (entry.ino != 0 && !name.is_empty()).then_some(DirEntry {
-            ino: entry.ino,
+        (entry.inode != 0 && !name.is_empty()).then_some(DirEntry {
+            ino: entry.inode,
             name,
         })
     }

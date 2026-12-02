@@ -1,8 +1,8 @@
 //! 设备描述：从设备树（FDT）解析并索引设备。
 //!
-//! [`DeviceDesc`] 是从一个 FDT 节点提取出的设备元数据（兼容表、`reg` 资源
-//! 窗口、中断号、原始属性）。[`DeviceDescManager`] 汇总 FDT 中的全部设备，
-//! 并建立按名字与兼容串的索引，[`DEVICE_DESC_MANAGER`] 是全内核唯一的实例。
+//! [`DeviceDescriptor`] 是从一个 FDT 节点提取出的设备元数据（兼容表、`reg` 资源
+//! 窗口、中断号、原始属性）。[`DeviceDescriptorManager`] 汇总 FDT 中的全部设备，
+//! 并建立按名字与兼容串的索引，[`DEVICE_DESCRIPTOR_MANAGER`] 是全内核唯一的实例。
 use alloc::{
     collections::BTreeMap,
     string::{String, ToString},
@@ -22,7 +22,7 @@ use goethite_macros::{bits, lazy};
 use crate::{FDT_ADDR, device::Resource};
 
 /// 从单个设备树（FDT）节点提取出的设备元数据。
-pub struct DeviceDesc {
+pub struct DeviceDescriptor {
     /// 节点名（如 `"uart0"`）。
     pub name: String,
     /// 兼容串列表（`compatible` 属性，从最具体到最通用排序）。
@@ -30,25 +30,25 @@ pub struct DeviceDesc {
     /// 设备占据的地址资源窗口（`reg` 属性）。
     pub resources: Vec<Resource>,
     /// 设备用到的中断号列表（`interrupts` 属性）。
-    pub irq: Vec<usize>,
+    pub irqs: Vec<usize>,
     /// 其余原始属性（属性名 → 原始字节），供驱动按需读取。
-    pub props: BTreeMap<String, Vec<u8>>,
+    pub properties: BTreeMap<String, Vec<u8>>,
 }
 
-impl DeviceDesc {
+impl DeviceDescriptor {
     /// 构造一个不对应设备树节点的虚拟设备描述（如 `null`、`zero`、`stdin` 等）。
     pub fn virtual_device(name: &str) -> Self {
         Self {
             name: name.to_string(),
             compatible: Vec::new(),
             resources: Vec::new(),
-            irq: Vec::new(),
-            props: BTreeMap::new(),
+            irqs: Vec::new(),
+            properties: BTreeMap::new(),
         }
     }
 }
 
-impl<'a> From<Node<'a, (AlignedParser<'a>, Panic)>> for DeviceDesc {
+impl<'a> From<Node<'a, (AlignedParser<'a>, Panic)>> for DeviceDescriptor {
     fn from(value: Node<'a, (AlignedParser<'a>, Panic)>) -> Self {
         let name = value.name().name.to_string();
 
@@ -86,13 +86,13 @@ impl<'a> From<Node<'a, (AlignedParser<'a>, Panic)>> for DeviceDesc {
             name,
             compatible,
             resources,
-            irq,
-            props,
+            irqs: irq,
+            properties: props,
         }
     }
 }
 
-// 设备 id：在 [`DeviceDescManager`] 中唯一标识一台设备。
+// 设备 id：在 [`DeviceDescriptorManager`] 中唯一标识一台设备。
 //
 // 采用类 `dev_t` 的两级编码：低 `DEVICE_ID_MINOR_BITS` 位是从设备号（minor），
 // 其余高位是主设备号（major）。字段范围由 `bits!` 生成，因此该类型同时带有
@@ -148,28 +148,28 @@ impl Id for DeviceId {
 }
 
 /// 一台设备的描述与其「兼容匹配优先级」。
-pub struct RankedDesc {
+pub struct RankedDescriptor {
     /// 设备描述。
-    pub desc: Arc<DeviceDesc>,
+    pub descriptor: Arc<DeviceDescriptor>,
     /// 兼容级别：兼容串越靠前（越具体）优先级越高。
     pub rank: usize,
 }
 
-impl RankedDesc {
+impl RankedDescriptor {
     /// 构造一个带优先级的设备描述。
-    pub fn new(desc: Arc<DeviceDesc>, rank: usize) -> Self {
-        Self { desc, rank }
+    pub fn new(descriptor: Arc<DeviceDescriptor>, rank: usize) -> Self {
+        Self { descriptor, rank }
     }
 }
 
 /// 设备描述管理器：汇总所有设备描述，并按名字 / 兼容串建立索引。
-pub struct DeviceDescManager {
-    pub all: Vec<Arc<DeviceDesc>>,
-    pub by_compatible: BTreeMap<String, Vec<RankedDesc>>,
-    pub by_name: BTreeMap<String, Vec<Arc<DeviceDesc>>>,
+pub struct DeviceDescriptorManager {
+    pub all: Vec<Arc<DeviceDescriptor>>,
+    pub by_compatible: BTreeMap<String, Vec<RankedDescriptor>>,
+    pub by_name: BTreeMap<String, Vec<Arc<DeviceDescriptor>>>,
 }
 
-impl From<*const u32> for DeviceDescManager {
+impl From<*const u32> for DeviceDescriptorManager {
     fn from(value: *const u32) -> Self {
         let mut result = Self::new();
 
@@ -188,7 +188,7 @@ impl From<*const u32> for DeviceDescManager {
     }
 }
 
-impl DeviceDescManager {
+impl DeviceDescriptorManager {
     pub fn new() -> Self {
         Self {
             all: Vec::new(),
@@ -197,8 +197,8 @@ impl DeviceDescManager {
         }
     }
 
-    pub fn register(&mut self, desc: DeviceDesc) {
-        let desc = Arc::new(desc);
+    pub fn register(&mut self, descriptor: DeviceDescriptor) {
+        let desc = Arc::new(descriptor);
 
         self.all.push(desc.clone());
 
@@ -215,10 +215,10 @@ impl DeviceDescManager {
 
         for component in compatible {
             if let Some(devices) = self.by_compatible.get_mut(&component) {
-                devices.push(RankedDesc::new(desc.clone(), rank));
+                devices.push(RankedDescriptor::new(desc.clone(), rank));
             } else {
                 self.by_compatible
-                    .insert(component, vec![RankedDesc::new(desc.clone(), rank)]);
+                    .insert(component, vec![RankedDescriptor::new(desc.clone(), rank)]);
             }
 
             rank -= 1;
@@ -227,5 +227,5 @@ impl DeviceDescManager {
 }
 
 #[lazy(rwlock)]
-pub static DEVICE_DESC_MANAGER: DeviceDescManager =
-    DeviceDescManager::from(unsafe { FDT_ADDR }.as_ptr());
+pub static DEVICE_DESCRIPTOR_MANAGER: DeviceDescriptorManager =
+    DeviceDescriptorManager::from(unsafe { FDT_ADDR }.as_ptr());

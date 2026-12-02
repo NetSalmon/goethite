@@ -26,28 +26,43 @@ use core::{
     sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering},
 };
 
+use goethite_config::DEVICE_ID_MINOR_BITS;
+use goethite_id_alloc::IdAlloc;
 use goethite_macros::{bits, numeric};
 use goethite_sync::RwLock;
+
+/// 无底层设备的虚拟文件系统匿名设备号上界（`major = 0`，`minor ∈ 1..2^DEVICE_ID_MINOR_BITS`）。
+const ANON_DEVICE_END: u64 = 1u64 << DEVICE_ID_MINOR_BITS;
 
 use crate::{
     device::Whence,
     error::{FsError, FsResult},
     path::{Path, PathBuf},
-    types::{FileType, Mode},
+    types::{AccessRequest, FileMode, FileType},
     vfs::file_ops::FileOps,
 };
 
 /// 文件元数据（对应 `stat` / `fstat` 系统调用返回的核心字段）。
 #[derive(Debug, Clone)]
 pub struct Stat {
-    pub ino: u64,
+    /// 所在文件系统的设备号（对应 POSIX `st_dev`）。
+    pub device_id: u64,
+    pub inode_id: u64,
     /// mode 位：文件类型（bits 15..12）+ 访问权限位。
-    pub mode: Mode,
+    pub mode: FileMode,
     pub size: u64,
-    pub nlinks: u32,
-    pub mtime: i64,
+    pub link_count: u32,
+    pub modified_time: i64,
     pub uid: u32,
     pub gid: u32,
+}
+
+impl Stat {
+    /// 按 POSIX DAC 规则校验 `(euid, egid)` 是否具备对本文件的 `request` 权限。
+    pub fn check_access(&self, euid: u32, egid: u32, request: AccessRequest) -> bool {
+        self.mode
+            .check_access(self.uid, self.gid, euid, egid, request)
+    }
 }
 
 /// 访问模式：对应 POSIX `O_ACCMODE` 字段（低 2 位的取值）。
@@ -64,7 +79,7 @@ numeric! {
 bits! {
     pub type OpenFlags : u32 {
         // 访问模式（bits 0..1，即 POSIX O_ACCMODE）。
-        accmode: AccessMode : 0 => 1,
+        access_mode: AccessMode : 0 => 1,
         // O_CREAT（bit 6）：不存在则创建。
         create: 6,
         // O_EXCL（bit 7）：与 `create` 连用，已存在则报错。
@@ -74,7 +89,7 @@ bits! {
         // O_APPEND（bit 10）：写入追加到文件末尾。
         append: 10,
         // O_NONBLOCK（bit 11）。
-        nonblock: 11,
+        non_blocking: 11,
         // O_DIRECTORY（bit 16）：要求目标是目录。
         directory: 16,
     }
@@ -98,19 +113,19 @@ impl OpenFlags {
 
     /// 是否允许读取（访问模式不是 O_WRONLY）。
     pub fn can_read(&self) -> bool {
-        self.accmode() != AccessMode::WRITE_ONLY
+        self.access_mode() != AccessMode::WRITE_ONLY
     }
 
     /// 是否允许写入（访问模式不是 O_RDONLY）。
     pub fn can_write(&self) -> bool {
-        self.accmode() != AccessMode::READ_ONLY
+        self.access_mode() != AccessMode::READ_ONLY
     }
 }
 
 /// 目录项（`getdents` / `readdir` 的底层产物）。
 #[derive(Debug, Clone)]
 pub struct DirEntry {
-    pub ino: u64,
+    pub inode_id: u64,
     pub name: String,
     pub file_type: FileType,
 }
@@ -121,28 +136,33 @@ pub struct DirEntry {
 /// 是类型擦除的文件句柄，不再依赖具体文件系统类型。
 pub trait FileSystem: Send + Sync {
     /// 按 `flags` 打开（必要时创建）`path`，返回文件句柄。
-    fn open(&self, path: &Path, flags: OpenFlags, mode: Mode) -> FsResult<File>;
+    fn open(&self, path: &Path, flags: OpenFlags, mode: FileMode) -> FsResult<File>;
     /// 读取路径元数据。
     fn stat(&self, path: &Path) -> FsResult<Stat>;
     /// 创建目录。
-    fn mkdir(&self, path: &Path, mode: Mode) -> FsResult<()>;
+    fn create_dir(&self, path: &Path, mode: FileMode) -> FsResult<()>;
     /// 删除非目录文件 / 符号链接。
     fn unlink(&self, path: &Path) -> FsResult<()>;
     /// 删除空目录。
-    fn rmdir(&self, path: &Path) -> FsResult<()>;
+    fn remove_dir(&self, path: &Path) -> FsResult<()>;
     /// 重命名（`old` → `new`）。
     fn rename(&self, old: &Path, new: &Path) -> FsResult<()>;
     /// 创建硬链接（`new` 指向 `old`）。
     fn link(&self, old: &Path, new: &Path) -> FsResult<()>;
     /// 创建符号链接，内容为 `target` 路径。
-    fn symlink(&self, target: &str, linkpath: &Path) -> FsResult<()>;
+    fn symlink(&self, target: &str, link_path: &Path) -> FsResult<()>;
     /// 读取符号链接的目标路径。
-    fn readlink(&self, path: &Path) -> FsResult<PathBuf>;
+    fn read_link(&self, path: &Path) -> FsResult<PathBuf>;
     /// 把本文件系统的缓存 / 脏数据写回磁盘。
     fn sync(&self) -> FsResult<()>;
     /// 文件系统类型名（如 `"tmpfs"`、`"minix"`），用于挂载信息展示。
     fn fs_type(&self) -> &str {
         "unknown"
+    }
+    /// 底层设备号（对应 POSIX `st_dev`）：有实际底层设备时返回 `Some(device_id)`，
+    /// 虚拟 / 内存文件系统返回 `None`，由 [`Vfs`] 在挂载时从匿名设备号分配器分配。
+    fn device_id(&self) -> Option<u64> {
+        None
     }
 }
 
@@ -164,6 +184,9 @@ pub type FsFactory = fn(source: &str) -> FsResult<Arc<dyn FileSystem>>;
 
 /// 内存超级块：一个已挂载文件系统的元数据与路径级操作。
 pub struct SuperBlock {
+    /// 该文件系统的设备号（对应 POSIX `st_dev`）：有底层设备时为实际设备号，
+    /// 否则由 [`Vfs`] 在挂载时从匿名设备号分配器分配。
+    pub device_id: u64,
     /// 该文件系统的路径级操作实现。
     pub fs: Arc<dyn FileSystem>,
     /// 根目录项。
@@ -173,15 +196,15 @@ pub struct SuperBlock {
 /// 内存 inode：文件 / 目录在内存中的元数据缓存。
 #[derive(Debug)]
 pub struct Inode {
-    pub ino: u64,
-    pub mode: Mode,
+    pub inode_id: u64,
+    pub mode: FileMode,
     pub uid: u32,
     pub gid: u32,
     pub size: u64,
-    pub mtime: i64,
-    pub nlinks: u32,
+    pub modified_time: i64,
+    pub link_count: u32,
     /// 所属超级块（弱引用，避免 `SuperBlock → Dentry → Inode` 成环泄漏）。
-    pub superblock: Weak<SuperBlock>,
+    pub super_block: Weak<SuperBlock>,
     /// 指向该 inode 的目录项（别名的弱引用，对应 Linux 的 `i_dentry`）。
     pub dentries: Vec<Weak<Dentry>>,
 }
@@ -236,20 +259,20 @@ impl File {
     /// 创建一个由文件系统提供操作实现的打开文件。
     pub fn from_ops(
         name: &str,
-        ino: u64,
-        mode: Mode,
+        inode_id: u64,
+        mode: FileMode,
         ops: Arc<dyn FileOps>,
         flags: OpenFlags,
     ) -> Self {
         let inode = Arc::new(Inode {
-            ino,
+            inode_id,
             mode,
             uid: 0,
             gid: 0,
             size: 0,
-            mtime: 0,
-            nlinks: 1,
-            superblock: Weak::new(),
+            modified_time: 0,
+            link_count: 1,
+            super_block: Weak::new(),
             dentries: Vec::new(),
         });
         let dentry = Arc::new(Dentry {
@@ -283,9 +306,9 @@ impl File {
     pub fn write(&self, buf: &[u8]) -> FsResult<usize> {
         let current = self.offset.load(Ordering::Acquire);
         if self.flags.append() {
-            match self.ops.seek(current, 0, Whence::SEEK_END) {
+            match self.ops.seek(current, 0, Whence::END) {
                 Ok(end) => {
-                    let end = u64::try_from(end).map_err(|_| FsError::Invalid)?;
+                    let end = u64::try_from(end).map_err(|_| FsError::InvalidArgument)?;
                     let n = self.ops.write_at(buf, end)?;
                     self.offset.store(end + n as u64, Ordering::Release);
                     return Ok(n);
@@ -322,19 +345,25 @@ impl File {
     /// 文件元数据：优先取文件系统提供的实时值（[`FileOps::stat`]），
     /// 不支持时退回打开时记录的 inode 快照。
     pub fn stat(&self) -> FsResult<Stat> {
-        match self.ops.stat() {
-            Err(FsError::Unsupported) => {}
-            other => return other,
+        let mut stat = match self.ops.stat() {
+            Err(FsError::Unsupported) => Stat {
+                device_id: 0,
+                inode_id: self.dentry.inode.inode_id,
+                mode: self.dentry.inode.mode,
+                size: self.dentry.inode.size,
+                link_count: self.dentry.inode.link_count,
+                modified_time: self.dentry.inode.modified_time,
+                uid: self.dentry.inode.uid,
+                gid: self.dentry.inode.gid,
+            },
+            other => other?,
+        };
+        if stat.device_id == 0
+            && let Some(mount) = self.mount()
+        {
+            stat.device_id = mount.super_block.device_id;
         }
-        Ok(Stat {
-            ino: self.dentry.inode.ino,
-            mode: self.dentry.inode.mode,
-            size: self.dentry.inode.size,
-            nlinks: self.dentry.inode.nlinks,
-            mtime: self.dentry.inode.mtime,
-            uid: self.dentry.inode.uid,
-            gid: self.dentry.inode.gid,
-        })
+        Ok(stat)
     }
 
     /// 读取下一个目录项（仅目录文件有效）。
@@ -369,7 +398,9 @@ pub struct Mount {
     /// 挂载源（块设备名等，无实际来源时为 `"none"`）。
     source: String,
     flags: AtomicU32,
-    superblock: Arc<SuperBlock>,
+    super_block: Arc<SuperBlock>,
+    /// `super_block.device_id` 是否由 [`Vfs`] 的匿名设备号分配器分配（卸载时需归还）。
+    is_anon_device: bool,
     /// 经此挂载打开且尚未关闭的文件数（含克隆出的句柄）。
     open_files: AtomicUsize,
 }
@@ -387,12 +418,17 @@ impl Mount {
         MountFlags::from(self.flags.load(Ordering::Acquire))
     }
 
-    pub fn superblock(&self) -> &Arc<SuperBlock> {
-        &self.superblock
+    pub fn super_block(&self) -> &Arc<SuperBlock> {
+        &self.super_block
+    }
+
+    /// 该挂载对应的设备号（`st_dev`）。
+    pub fn device_id(&self) -> u64 {
+        self.super_block.device_id
     }
 
     pub fn fs(&self) -> &Arc<dyn FileSystem> {
-        &self.superblock.fs
+        &self.super_block.fs
     }
 
     /// 当前经此挂载打开的文件数。
@@ -537,17 +573,69 @@ impl FileOps for MountDirOps {
 /// - 只读挂载上的修改操作返回 `EROFS`。
 ///
 /// 局限：符号链接只在各文件系统内部解析，不会跨越挂载点。
+/// 无底层设备的虚拟文件系统匿名设备号（`major = 0`）分配器接口。
+///
+/// 内核侧可通过 [`Vfs::with_anon_dev_alloc`] 注入由 `DeviceManager` 统一管理的
+/// `major = 0` 分配器；未注入时 [`Vfs`] 回退到内置的 [`IdAlloc`] 分配器（便于
+/// 宿主机单元测试独立使用 `goethite-fs`）。
+pub trait AnonDeviceAllocator: Send + Sync {
+    /// 分配一个非零匿名设备号（`major = 0`）；空间耗尽时返回 `None`。
+    fn alloc(&self) -> Option<u64>;
+
+    /// 归还由 [`alloc`](Self::alloc) 分配的匿名设备号。
+    fn dealloc(&self, device_id: u64);
+}
+
 pub struct Vfs {
     mounts: RwLock<BTreeMap<String, Arc<Mount>>>,
     fs_types: RwLock<BTreeMap<String, FsFactory>>,
+    /// 外部注入的匿名设备号分配器（内核侧对接 `DeviceManager` 的 `major = 0`）。
+    anon_device_allocator: Option<&'static dyn AnonDeviceAllocator>,
+    /// 未注入外部分配器时的回退分配器（`major = 0`，`minor ∈ 1..ANON_DEVICE_END`）。
+    anon_devices: RwLock<Option<IdAlloc<u64, 0>>>,
 }
 
 impl Vfs {
-    /// 创建一个空的 VFS。
+    /// 创建一个空的 VFS（使用内置回退匿名设备号分配器）。
     pub const fn new() -> Self {
         Self {
             mounts: RwLock::new(BTreeMap::new()),
             fs_types: RwLock::new(BTreeMap::new()),
+            anon_device_allocator: None,
+            anon_devices: RwLock::new(None),
+        }
+    }
+
+    /// 创建一个空的 VFS，并注入外部匿名设备号分配器（例如内核的 `DeviceManager`）。
+    pub const fn with_anon_device_allocator(
+        allocator: &'static dyn AnonDeviceAllocator,
+    ) -> Self {
+        Self {
+            mounts: RwLock::new(BTreeMap::new()),
+            fs_types: RwLock::new(BTreeMap::new()),
+            anon_device_allocator: Some(allocator),
+            anon_devices: RwLock::new(None),
+        }
+    }
+
+    fn alloc_anon_device(&self) -> FsResult<u64> {
+        if let Some(allocator) = self.anon_device_allocator {
+            return allocator.alloc().ok_or(FsError::NoSpace);
+        }
+        let mut guard = self.anon_devices.write();
+        let allocator = guard.get_or_insert_with(|| {
+            IdAlloc::from_range(1..ANON_DEVICE_END).expect("anon dev range must be valid")
+        });
+        allocator.alloc().ok_or(FsError::NoSpace)
+    }
+
+    fn dealloc_anon_device(&self, device_id: u64) {
+        if let Some(allocator) = self.anon_device_allocator {
+            allocator.dealloc(device_id);
+            return;
+        }
+        if let Some(allocator) = self.anon_devices.write().as_mut() {
+            let _ = allocator.dealloc(device_id);
         }
     }
 
@@ -612,26 +700,39 @@ impl Vfs {
         self.check_mount_point(&components)?;
 
         let stat = fs.stat(&Path::from("/"))?;
-        if stat.mode.file_type() != FileType::DIR {
-            return Err(FsError::NotDir);
+        if stat.mode.file_type() != FileType::DIRECTORY {
+            return Err(FsError::NotDirectory);
         }
 
         let mut stored_flags = flags;
         stored_flags.set_remount(false);
         let root = Self::root_dir_entry(&key, &stat);
-        let superblock = Arc::new(SuperBlock { fs, root });
+        let (device_id, is_anon_device) = match fs.device_id() {
+            Some(device_id) => (device_id, false),
+            None => (self.alloc_anon_device()?, true),
+        };
+        let super_block = Arc::new(SuperBlock {
+            device_id,
+            fs,
+            root,
+        });
         let mount = Arc::new(Mount {
             path: key.clone(),
             components,
             source: String::from(source),
             flags: AtomicU32::new(stored_flags.into()),
-            superblock,
+            super_block,
+            is_anon_device,
             open_files: AtomicUsize::new(0),
         });
 
         let mut mounts = self.mounts.write();
         // 校验期间未持写锁，插入前再确认一次。
         if mounts.contains_key(&key) {
+            drop(mounts);
+            if is_anon_device {
+                self.dealloc_anon_device(device_id);
+            }
             return Err(FsError::Busy);
         }
         mounts.insert(key, mount);
@@ -644,7 +745,12 @@ impl Vfs {
     pub fn remount(&self, path: &Path, mut flags: MountFlags) -> FsResult<()> {
         let components = Self::normalize(path)?;
         let key = Self::key(&components);
-        let mount = self.mounts.read().get(&key).cloned().ok_or(FsError::Invalid)?;
+        let mount = self
+            .mounts
+            .read()
+            .get(&key)
+            .cloned()
+            .ok_or(FsError::InvalidArgument)?;
         if flags.read_only() {
             mount.fs().sync()?;
         }
@@ -657,30 +763,42 @@ impl Vfs {
     ///
     /// 卸载前先同步该文件系统。`path` 不是挂载点返回 `EINVAL`；存在子挂载
     /// 或仍有经该挂载打开的文件时返回 `EBUSY`。
-    pub fn umount(&self, path: &Path) -> FsResult<()> {
+    pub fn unmount(&self, path: &Path) -> FsResult<()> {
         let components = Self::normalize(path)?;
         let key = Self::key(&components);
 
-        let mount = self.mounts.read().get(&key).cloned().ok_or(FsError::Invalid)?;
+        let mount = self
+            .mounts
+            .read()
+            .get(&key)
+            .cloned()
+            .ok_or(FsError::InvalidArgument)?;
         self.check_unmountable(&mount)?;
         mount.fs().sync()?;
 
         let mut mounts = self.mounts.write();
         match mounts.get(&key) {
             Some(current) if Arc::ptr_eq(current, &mount) => {}
-            _ => return Err(FsError::Invalid),
+            _ => return Err(FsError::InvalidArgument),
         }
         // 同步期间未持锁，重新确认忙状态。
         if mounts.values().any(|m| m.is_strictly_under(&components)) || mount.open_files() > 0 {
             return Err(FsError::Busy);
         }
         mounts.remove(&key);
+        drop(mounts);
+        if mount.is_anon_device {
+            self.dealloc_anon_device(mount.super_block.device_id);
+        }
         Ok(())
     }
 
     fn check_unmountable(&self, mount: &Mount) -> FsResult<()> {
         let mounts = self.mounts.read();
-        if mounts.values().any(|m| m.is_strictly_under(&mount.components)) {
+        if mounts
+            .values()
+            .any(|m| m.is_strictly_under(&mount.components))
+        {
             return Err(FsError::Busy);
         }
         if mount.open_files() > 0 {
@@ -715,11 +833,11 @@ impl Vfs {
             return Ok(()); // 根挂载：无需父文件系统。
         };
         match self.stat_components(components) {
-            Ok(stat) if stat.mode.file_type() == FileType::DIR => Ok(()),
-            Ok(_) => Err(FsError::NotDir),
+            Ok(stat) if stat.mode.file_type() == FileType::DIRECTORY => Ok(()),
+            Ok(_) => Err(FsError::NotDirectory),
             Err(FsError::NotFound) => match self.stat_components(parent) {
-                Ok(stat) if stat.mode.file_type() == FileType::DIR => Ok(()),
-                Ok(_) => Err(FsError::NotDir),
+                Ok(stat) if stat.mode.file_type() == FileType::DIRECTORY => Ok(()),
+                Ok(_) => Err(FsError::NotDirectory),
                 // 父路径上还没有任何文件系统（如尚未挂载根）：允许先挂子树。
                 Err(FsError::NotFound) if self.covering_mount(parent).is_none() => Ok(()),
                 Err(err) => Err(err),
@@ -730,7 +848,11 @@ impl Vfs {
 
     fn stat_components(&self, components: &[String]) -> FsResult<Stat> {
         let (mount, relative) = self.resolve(components)?;
-        mount.fs().stat(&relative)
+        let mut stat = mount.fs().stat(&relative)?;
+        if stat.device_id == 0 {
+            stat.device_id = mount.super_block.device_id;
+        }
+        Ok(stat)
     }
 
     // ===== 路径解析 =====
@@ -739,7 +861,7 @@ impl Vfs {
     /// （根目录的 `..` 仍是根目录）。
     fn normalize(path: &Path) -> FsResult<Vec<String>> {
         if !path.is_absolute() {
-            return Err(FsError::Invalid);
+            return Err(FsError::InvalidArgument);
         }
         let mut components: Vec<String> = Vec::new();
         for part in path.as_str().split('/') {
@@ -769,14 +891,14 @@ impl Vfs {
         Arc::new(Dentry {
             name: String::from(name),
             inode: Arc::new(Inode {
-                ino: stat.ino,
+                inode_id: stat.inode_id,
                 mode: stat.mode,
                 uid: stat.uid,
                 gid: stat.gid,
                 size: stat.size,
-                mtime: stat.mtime,
-                nlinks: stat.nlinks,
-                superblock: Weak::new(),
+                modified_time: stat.modified_time,
+                link_count: stat.link_count,
+                super_block: Weak::new(),
                 dentries: Vec::new(),
             }),
             parent: Weak::new(),
@@ -819,11 +941,13 @@ impl Vfs {
         self.mounts
             .read()
             .values()
-            .filter(|m| m.components.len() == components.len() + 1 && m.is_strictly_under(components))
+            .filter(|m| {
+                m.components.len() == components.len() + 1 && m.is_strictly_under(components)
+            })
             .map(|m| DirEntry {
-                ino: m.superblock.root.inode.ino,
+                inode_id: m.super_block.root.inode.inode_id,
                 name: m.components.last().cloned().unwrap_or_default(),
-                file_type: FileType::DIR,
+                file_type: FileType::DIRECTORY,
             })
             .collect()
     }
@@ -864,7 +988,7 @@ impl Default for Vfs {
 }
 
 impl FileSystem for Vfs {
-    fn open(&self, path: &Path, flags: OpenFlags, mode: Mode) -> FsResult<File> {
+    fn open(&self, path: &Path, flags: OpenFlags, mode: FileMode) -> FsResult<File> {
         let components = Self::normalize(path)?;
         let (mount, relative) = self.resolve(&components)?;
         if flags.can_write() || flags.create() || flags.truncate() {
@@ -872,7 +996,7 @@ impl FileSystem for Vfs {
         }
 
         let mut file = mount.fs().open(&relative, flags, mode)?;
-        if file.dentry.inode.mode.file_type() == FileType::DIR {
+        if file.dentry.inode.mode.file_type() == FileType::DIRECTORY {
             let mount_points = self.child_mount_entries(&components);
             if !mount_points.is_empty() {
                 file.ops = Arc::new(MountDirOps {
@@ -891,14 +1015,14 @@ impl FileSystem for Vfs {
         self.stat_components(&components)
     }
 
-    fn mkdir(&self, path: &Path, mode: Mode) -> FsResult<()> {
+    fn create_dir(&self, path: &Path, mode: FileMode) -> FsResult<()> {
         let components = Self::normalize(path)?;
         if self.mount_at(&components).is_some() {
             return Err(FsError::AlreadyExists);
         }
         let (mount, relative) = self.resolve(&components)?;
         mount.check_writable()?;
-        mount.fs().mkdir(&relative, mode)
+        mount.fs().create_dir(&relative, mode)
     }
 
     fn unlink(&self, path: &Path) -> FsResult<()> {
@@ -911,14 +1035,14 @@ impl FileSystem for Vfs {
         mount.fs().unlink(&relative)
     }
 
-    fn rmdir(&self, path: &Path) -> FsResult<()> {
+    fn remove_dir(&self, path: &Path) -> FsResult<()> {
         let components = Self::normalize(path)?;
         if self.mount_at(&components).is_some() {
             return Err(FsError::Busy);
         }
         let (mount, relative) = self.resolve(&components)?;
         mount.check_writable()?;
-        mount.fs().rmdir(&relative)
+        mount.fs().remove_dir(&relative)
     }
 
     fn rename(&self, old: &Path, new: &Path) -> FsResult<()> {
@@ -947,8 +1071,8 @@ impl FileSystem for Vfs {
         mount.fs().link(&old_path, &new_path)
     }
 
-    fn symlink(&self, target: &str, linkpath: &Path) -> FsResult<()> {
-        let components = Self::normalize(linkpath)?;
+    fn symlink(&self, target: &str, link_path: &Path) -> FsResult<()> {
+        let components = Self::normalize(link_path)?;
         if self.mount_at(&components).is_some() {
             return Err(FsError::AlreadyExists);
         }
@@ -957,10 +1081,10 @@ impl FileSystem for Vfs {
         mount.fs().symlink(target, &relative)
     }
 
-    fn readlink(&self, path: &Path) -> FsResult<PathBuf> {
+    fn read_link(&self, path: &Path) -> FsResult<PathBuf> {
         let components = Self::normalize(path)?;
         let (mount, relative) = self.resolve(&components)?;
-        mount.fs().readlink(&relative)
+        mount.fs().read_link(&relative)
     }
 
     fn sync(&self) -> FsResult<()> {

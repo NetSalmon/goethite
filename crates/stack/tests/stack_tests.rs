@@ -3,7 +3,7 @@ use goethite_stack::{
 };
 
 #[test]
-fn test_stack_serialize_and_parse() {
+fn stack_serialize_and_parse() {
     let argv = ["/bin/init", "--verbose", "arg2"];
     let env = [("PATH", "/bin:/usr/bin"), ("USER", "root")];
     let auxv = [
@@ -28,7 +28,7 @@ fn test_stack_serialize_and_parse() {
 
     // 零拷贝视图
     let view = StackRef::parse(&buf).expect("parse view failed");
-    assert_eq!(view.argc(), 3);
+    assert_eq!(view.arg_count(), 3);
     let view_args: Vec<&str> = view.argv().collect();
     assert_eq!(view_args, argv);
 
@@ -40,12 +40,12 @@ fn test_stack_serialize_and_parse() {
     let view_aux: Vec<(u64, u64)> = view.auxv().collect();
     assert_eq!(view_aux, auxv);
 
-    assert_eq!(view.find_aux(AT_PHDR), Some(0x0040_0000));
-    assert_eq!(view.find_aux(AT_PAGESZ), Some(4096));
-    assert_eq!(view.find_aux(AT_PHNUM), Some(5));
-    assert_eq!(view.find_aux(AT_ENTRY), Some(0x0040_1000));
-    assert_eq!(view.find_aux(256), Some(0xffff_8000_0010_0000));
-    assert_eq!(view.find_aux(999), None);
+    assert_eq!(view.find_auxv(AT_PHDR), Some(0x0040_0000));
+    assert_eq!(view.find_auxv(AT_PAGESZ), Some(4096));
+    assert_eq!(view.find_auxv(AT_PHNUM), Some(5));
+    assert_eq!(view.find_auxv(AT_ENTRY), Some(0x0040_1000));
+    assert_eq!(view.find_auxv(256), Some(0xffff_8000_0010_0000));
+    assert_eq!(view.find_auxv(999), None);
 
     // 拥有所有权 Stack
     let owned = Stack::parse(&buf).expect("parse owned failed");
@@ -59,12 +59,12 @@ fn test_stack_serialize_and_parse() {
     // 再次序列化
     let reserialized = owned.to_bytes().expect("to_bytes failed");
     let view2 = StackRef::parse(&reserialized).expect("re-parse failed");
-    assert_eq!(view2.find_aux(AT_PHDR), Some(0x0040_0000));
-    assert_eq!(view2.find_aux(AT_ENTRY), Some(0x0040_1000));
+    assert_eq!(view2.find_auxv(AT_PHDR), Some(0x0040_0000));
+    assert_eq!(view2.find_auxv(AT_ENTRY), Some(0x0040_1000));
 }
 
 #[test]
-fn test_empty_auxv() {
+fn empty_auxv() {
     let input = Input {
         argv: &["test"],
         env: &[],
@@ -76,6 +76,6 @@ fn test_empty_auxv() {
 
     let view = StackRef::parse(&buf).unwrap();
     assert_eq!(view.auxv_count(), 0);
-    assert_eq!(view.find_aux(AT_PHDR), None);
+    assert_eq!(view.find_auxv(AT_PHDR), None);
     assert_eq!(view.auxv().count(), 0);
 }

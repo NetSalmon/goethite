@@ -7,11 +7,11 @@
 //! - [`PageTable`]：512 个页表项组成的、按页（4 KiB）对齐的 Sv39 页表。
 use goethite_config::PAGE_TABLE_SIZE;
 use goethite_macros::bits;
-use goethite_riscv64::addr::{GetPpn, PhysicalAddr, PhysicalPageNumber};
+use goethite_riscv64::addr::{Ppn, PhysicalAddr, PhysicalPageNumber};
 
 bits! {
     pub type PageTableEntry: u64 {
-        validate: 0,
+        valid: 0,
         readable: 1,
         writable: 2,
         executable: 3,
@@ -37,7 +37,7 @@ impl PageTableEntry {
     #[inline]
     pub fn to_flags(&self) -> PageTableEntryFlags {
         PageTableEntryFlags::builder()
-            .set_validate(self.validate())
+            .set_valid(self.valid())
             .set_readable(self.readable())
             .set_writable(self.writable())
             .set_executable(self.executable())
@@ -50,9 +50,9 @@ impl PageTableEntry {
     }
 }
 
-impl GetPpn<u64> for PageTableEntry {
-    fn get_ppn(&self, cmd: PhysicalPageNumber) -> u64 {
-        match cmd {
+impl Ppn<u64> for PageTableEntry {
+    fn ppn_at(&self, level: PhysicalPageNumber) -> u64 {
+        match level {
             PhysicalPageNumber::Ppn0 => self.ppn0(),
             PhysicalPageNumber::Ppn1 => self.ppn1(),
             PhysicalPageNumber::Ppn2 => self.ppn2(),
@@ -68,7 +68,7 @@ pub enum PageTableLevel {
 
 bits! {
     pub type PageTableEntryFlags : usize {
-        validate: 0,
+        valid: 0,
         readable: 1,
         writable: 2,
         executable: 3,
@@ -98,9 +98,9 @@ impl PageTable {
         }
     }
 
-    pub fn get_valid(&self, index: usize) -> Option<&PageTableEntry> {
+    pub fn valid_entry(&self, index: usize) -> Option<&PageTableEntry> {
         let pte = self.entries.get(index)?;
-        if !pte.validate() {
+        if !pte.valid() {
             return None;
         }
         Some(pte)
@@ -113,14 +113,14 @@ impl PageTable {
 
     /// 取第 `index` 项，下标越界时返回 `None`。
     #[inline]
-    pub fn nth(&self, index: usize) -> Option<&PageTableEntry> {
+    pub fn entry(&self, index: usize) -> Option<&PageTableEntry> {
         self.entries.get(index)
     }
 
     /// 取第 `index` 项对应的物理地址（由该页表项的 PhysicalPageNumber 还原），越界时返回 `None`。
     #[inline]
-    pub fn nth_as_addr(&self, index: usize) -> Option<PhysicalAddr> {
-        let pte = self.nth(index)?;
+    pub fn entry_physical_addr(&self, index: usize) -> Option<PhysicalAddr> {
+        let pte = self.entry(index)?;
         let mut pa = PhysicalAddr::new();
         pa.set_ppn(pte.ppn() as usize);
         Some(pa)
@@ -134,10 +134,10 @@ impl PageTable {
 
     /// 返回页表的物理地址：若自身位于内核高半区虚拟地址则做线性偏移转换。
     #[inline]
-    pub fn as_phys_addr(&self) -> PhysicalAddr {
+    pub fn physical_addr(&self) -> PhysicalAddr {
         let ptr = self.as_ptr() as usize;
         if ptr >= goethite_config::KERNEL_OFFSET {
-            goethite_riscv64::addr::VirtualAddr::from(ptr).as_paddr()
+            goethite_riscv64::addr::VirtualAddr::from(ptr).to_physical_addr()
         } else {
             PhysicalAddr::from(ptr)
         }

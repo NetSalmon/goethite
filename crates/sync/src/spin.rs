@@ -18,7 +18,7 @@ use core::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use goethite_riscv64::{disable_interrupt, enable_interrupt};
+use goethite_riscv64::{disable_interrupts, restore_interrupts};
 
 /// 关中断自旋锁。
 ///
@@ -47,7 +47,7 @@ impl<T> SpinLock<T> {
     ///
     /// 守卫持有期间调用者拥有 `T` 的独占访问权。
     pub fn lock(&self) -> SpinLockGuard<'_, T> {
-        let sie = disable_interrupt();
+        let sie = disable_interrupts();
         while self
             .lock
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
@@ -87,6 +87,6 @@ impl<'a, T> DerefMut for SpinLockGuard<'a, T> {
 impl<'a, T> Drop for SpinLockGuard<'a, T> {
     fn drop(&mut self) {
         self.lock.lock.store(false, Ordering::Release);
-        enable_interrupt(self.sie);
+        restore_interrupts(self.sie);
     }
 }

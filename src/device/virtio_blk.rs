@@ -16,17 +16,17 @@ use goethite_sync::SpinLock;
 
 use crate::device::{
     Device, DeviceError, DeviceInfo, DeviceNaming, DeviceResult, FileType, Major,
-    desc::DeviceDesc,
+    desc::DeviceDescriptor,
     driver::Driver,
-    preset, virt_to_phys,
+    preset, virtual_to_physical,
     virtio_mmio::{
         DeviceType, VirtioDevice, is_device,
-        queue::{Flags, VirtQueue, VirtQueueDescriptor},
+        queue::{DescriptorFlags, VirtQueue, VirtQueueDescriptor},
     },
 };
 
 /// virtio-blk 设备：MMIO 描述与队列 0。
-pub struct VirtioBlk {
+pub struct VirtioBlock {
     pub device: DeviceInfo,
     pub queues: SpinLock<Option<Vec<VirtQueue>>>,
 }
@@ -42,22 +42,22 @@ bits! {
 }
 
 bits! {
-    pub type VirtioBlkFeaturesLow: u32 {
+    pub type VirtioBlockFeaturesLow: u32 {
         geometry: 4,
-        readonly: 6,
+        read_only: 6,
         scsi: 7,
         flush: 9,
         any_layout: 11,
         write_zeroes: 14,
-        blk_size: 24,
-        flush_cmd: 28,
+        block_size: 24,
+        flush_command: 28,
         reserved_transport: 0 => 23,
         reserved_device: 24 => 31,
     }
 }
 
 bits! {
-    pub type VirtioBlkFeaturesHigh: u32 {
+    pub type VirtioBlockFeaturesHigh: u32 {
         version_1: 0,
         access_platform: 1,
         ring_packed: 2,
@@ -65,12 +65,12 @@ bits! {
         order_platform: 4,
         sr_iov: 5,
         notification_data: 6,
-        notif_config_data: 7,
+        notify_config_data: 7,
         ring_reset: 8,
     }
 }
 
-impl Device for VirtioBlk {
+impl Device for VirtioBlock {
     /// 从第 `sector` 个扇区起读取 `buf.len()` 字节，返回读取的扇区数。
     fn read_at(&self, sector: usize, buf: &mut [u8]) -> DeviceResult {
         self.read_bytes(sector * SECTOR_SIZE, buf)?;
@@ -84,7 +84,7 @@ impl Device for VirtioBlk {
     }
 }
 
-impl VirtioDevice for VirtioBlk {
+impl VirtioDevice for VirtioBlock {
     const DEVICE_TYPE: DeviceType = DeviceType::BLOCK;
 
     fn device(&self) -> DeviceInfo {
@@ -105,19 +105,19 @@ impl VirtioDevice for VirtioBlk {
     }
 }
 
-impl From<DeviceInfo> for VirtioBlk {
+impl From<DeviceInfo> for VirtioBlock {
     fn from(dev: DeviceInfo) -> Self {
-        VirtioBlk {
+        VirtioBlock {
             device: dev,
             queues: SpinLock::new(None),
         }
     }
 }
 
-impl VirtioBlk {
+impl VirtioBlock {
     /// 从设备描述探测：要求 `device_id` 为块设备。
-    pub fn from_desc(desc: &DeviceDesc) -> Option<Self> {
-        let device = DeviceInfo::from_desc(desc)?;
+    pub fn from_descriptor(desc: &DeviceDescriptor) -> Option<Self> {
+        let device = DeviceInfo::from_descriptor(desc)?;
         is_device(device, Self::DEVICE_TYPE).then(|| device.into())
     }
 
@@ -135,7 +135,7 @@ impl VirtioBlk {
         data_len: usize,
         data_write: bool,
     ) -> Result<(), DeviceError> {
-        let req = VirtioBlkReq {
+        let req = VirtioBlockRequest {
             request_type: req_type,
             reserved: 0,
             sector,
@@ -143,29 +143,29 @@ impl VirtioBlk {
         let mut status: u8 = !VIRTIO_BLK_S_OK;
 
         let elem = VirtioDevice::submit(self, |q| {
-            let mut flags = Flags::new();
+            let mut flags = DescriptorFlags::new();
             flags.set_next(true);
-            q.desc[0] = VirtQueueDescriptor {
-                addr: virt_to_phys(addr_of!(req) as usize) as u64,
-                len: size_of::<VirtioBlkReq>() as u32,
+            q.descriptors[0] = VirtQueueDescriptor {
+                addr: virtual_to_physical(addr_of!(req) as usize) as u64,
+                len: size_of::<VirtioBlockRequest>() as u32,
                 flags,
                 next: 1,
             };
 
-            let mut flags = Flags::new();
+            let mut flags = DescriptorFlags::new();
             flags.set_next(true);
             flags.set_write(data_write);
-            q.desc[1] = VirtQueueDescriptor {
-                addr: virt_to_phys(data as usize) as u64,
+            q.descriptors[1] = VirtQueueDescriptor {
+                addr: virtual_to_physical(data as usize) as u64,
                 len: data_len as u32,
                 flags,
                 next: 2,
             };
 
-            let mut flags = Flags::new();
+            let mut flags = DescriptorFlags::new();
             flags.set_write(true);
-            q.desc[2] = VirtQueueDescriptor {
-                addr: virt_to_phys(addr_of_mut!(status) as usize) as u64,
+            q.descriptors[2] = VirtQueueDescriptor {
+                addr: virtual_to_physical(addr_of_mut!(status) as usize) as u64,
                 len: size_of::<u8>() as u32,
                 flags,
                 next: 0,
@@ -250,10 +250,10 @@ impl VirtioBlk {
 }
 
 /// virtio-blk 的驱动：匹配 compatible `virtio,mmio` 且 `device_id` 为块设备，
-/// 登记为块设备（[`FileType::BLK`]）。
-pub struct VirtioBlkDriver;
+/// 登记为块设备（[`FileType::BLOCK`]）。
+pub struct VirtioBlockDriver;
 
-impl Driver for VirtioBlkDriver {
+impl Driver for VirtioBlockDriver {
     fn name(&self) -> &'static str {
         "virtio-mmio-blk"
     }
@@ -267,15 +267,15 @@ impl Driver for VirtioBlkDriver {
     }
 
     fn file_type(&self) -> FileType {
-        FileType::BLK
+        FileType::BLOCK
     }
 
     fn naming(&self) -> DeviceNaming {
         DeviceNaming::Alpha("vd")
     }
 
-    fn probe(&self, desc: &Arc<DeviceDesc>) -> Result<Arc<dyn Device>, DeviceError> {
-        VirtioBlk::from_desc(desc)
+    fn probe(&self, desc: &Arc<DeviceDescriptor>) -> Result<Arc<dyn Device>, DeviceError> {
+        VirtioBlock::from_descriptor(desc)
             .map(|blk| Arc::new(blk) as Arc<dyn Device>)
             .ok_or(DeviceError::NotReady)
     }
@@ -283,7 +283,7 @@ impl Driver for VirtioBlkDriver {
 
 #[repr(C)]
 #[derive(Default)]
-struct VirtioBlkReq {
+struct VirtioBlockRequest {
     request_type: u32,
     reserved: u32,
     sector: u64,

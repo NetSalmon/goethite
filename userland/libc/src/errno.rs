@@ -21,6 +21,6 @@ pub fn set_errno(val: c_int) {
 }
 
 #[inline]
-pub fn get_errno() -> c_int {
+pub fn current_errno() -> c_int {
     unsafe { *__errno_location() }
 }

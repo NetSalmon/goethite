@@ -25,7 +25,7 @@ numeric! {
 
 /// SBI 调用的原始返回值。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SbiResult {
+pub struct SbiRet {
     /// SBI error code returned in `a0`.
     pub error: i64,
     /// SBI value returned in `a1`.
@@ -36,8 +36,8 @@ pub struct SbiResult {
 /// 失败时携带 SBI 错误码。
 pub type Result = core::result::Result<u64, SbiError>;
 
-impl From<SbiResult> for Result {
-    fn from(result: SbiResult) -> Self {
+impl From<SbiRet> for Result {
+    fn from(result: SbiRet) -> Self {
         if result.error != 0 {
             let err = match result.error {
                 0 => SbiError::SUCCESS,
@@ -107,7 +107,7 @@ pub fn ecall(eid: Eid, fid: u64, args: [u64; 6]) -> Result {
         );
     }
 
-    SbiResult {
+    SbiRet {
         error: a0 as i64,
         value: a1,
     }
@@ -149,17 +149,17 @@ pub mod base {
     /// 获取 SBI 规范版本。
     ///
     /// 成功时 `Ok` 中的值按 SBI 规范编码主/次版本（`major << 24 | minor`）。
-    pub fn get_spec_version() -> Result {
+    pub fn spec_version() -> Result {
         ecall(Eid::BASE, 0, [0; 6])
     }
 
     /// 获取实现 ID，标识具体的 SBI 实现（由厂商自定义）。
-    pub fn get_impl_id() -> Result {
+    pub fn impl_id() -> Result {
         ecall(Eid::BASE, 1, [0; 6])
     }
 
     /// 获取实现版本号。
-    pub fn get_impl_version() -> Result {
+    pub fn impl_version() -> Result {
         ecall(Eid::BASE, 2, [0; 6])
     }
 
@@ -171,17 +171,17 @@ pub mod base {
     }
 
     /// 获取机器厂商 ID（对应 `mvendorid` CSR）。
-    pub fn get_mvendorid() -> Result {
+    pub fn machine_vendor_id() -> Result {
         ecall(Eid::BASE, 4, [0; 6])
     }
 
     /// 获取机器架构 ID（对应 `marchid` CSR）。
-    pub fn get_marchid() -> Result {
+    pub fn machine_arch_id() -> Result {
         ecall(Eid::BASE, 5, [0; 6])
     }
 
     /// 获取机器实现 ID（对应 `mimpid` CSR）。
-    pub fn get_mimpid() -> Result {
+    pub fn machine_impl_id() -> Result {
         ecall(Eid::BASE, 6, [0; 6])
     }
 }
@@ -274,7 +274,7 @@ pub mod hsm {
     /// 查询指定 hart 的当前状态。
     ///
     /// 成功时 `Result::Ok` 中的值是 SBI HSM 状态编码，失败时返回固件错误。
-    pub fn hart_get_status(hart_id: u64) -> Result {
+    pub fn hart_status(hart_id: u64) -> Result {
         ecall(Eid::HSM, 2, [hart_id, 0, 0, 0, 0, 0])
     }
 
@@ -303,7 +303,7 @@ pub mod srst {
     numeric! {
         pub enum ResetReason: u64 {
             NONE = 0,
-            SYS_FAIL = 1,
+            SYSTEM_FAILURE = 1,
         }
     }
 
@@ -327,14 +327,14 @@ pub mod legacy {
     use super::*;
 
     /// Write a single byte to the debug console. Always returns 0 in OpenSBI.
-    pub fn console_putchar(c: u8) {
-        legacy_ecall(Eid::LEGACY_CONSOLE_PUTCHAR, [c as u64, 0, 0, 0]);
+    pub fn console_put_char(byte: u8) {
+        legacy_ecall(Eid::LEGACY_CONSOLE_PUTCHAR, [byte as u64, 0, 0, 0]);
     }
 
     /// Read a single byte from the debug console.
     /// Returns `Some(byte)` on success, `None` if no byte is available
     /// (legacy ABI uses -1 to signal "no input").
-    pub fn console_getchar() -> Option<u8> {
+    pub fn console_get_char() -> Option<u8> {
         let r = legacy_ecall(Eid::LEGACY_CONSOLE_GETCHAR, [0; 4]);
         if r < 0 { None } else { Some(r as u8) }
     }
@@ -372,18 +372,18 @@ pub mod dbcn {
     use super::*;
 
     /// Write `len` bytes starting at physical address `base_addr`.
-    pub fn console_write(len: u64, base_addr_lo: u64, base_addr_hi: u64) -> Result {
+    pub fn write(len: u64, base_addr_lo: u64, base_addr_hi: u64) -> Result {
         ecall(Eid::DBCN, 0, [len, base_addr_lo, base_addr_hi, 0, 0, 0])
     }
 
     /// Read up to `len` bytes into the buffer at physical address `base_addr`.
-    pub fn console_read(len: u64, base_addr_lo: u64, base_addr_hi: u64) -> Result {
+    pub fn read(len: u64, base_addr_lo: u64, base_addr_hi: u64) -> Result {
         ecall(Eid::DBCN, 1, [len, base_addr_lo, base_addr_hi, 0, 0, 0])
     }
 
     /// Write a single byte. Convenient for putchar-style output.
-    pub fn console_write_byte(b: u8) -> Result {
-        ecall(Eid::DBCN, 2, [b as u64, 0, 0, 0, 0, 0])
+    pub fn write_byte(byte: u8) -> Result {
+        ecall(Eid::DBCN, 2, [byte as u64, 0, 0, 0, 0, 0])
     }
 
     /// Helper: write a whole byte slice. The buffer must live in memory
@@ -392,11 +392,11 @@ pub mod dbcn {
     pub fn write_bytes(buf: &[u8]) -> Result {
         let ptr = buf.as_ptr() as usize;
         let paddr = if ptr >= goethite_config::KERNEL_OFFSET {
-            u64::from(crate::addr::VirtualAddr::from(ptr).as_paddr())
+            u64::from(crate::addr::VirtualAddr::from(ptr).to_physical_addr())
         } else {
             ptr as u64
         };
         // 32-bit hi half is 0 on RV64 with sv39/sv48 user addresses below 2^64.
-        console_write(buf.len() as u64, paddr, 0)
+        write(buf.len() as u64, paddr, 0)
     }
 }

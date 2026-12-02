@@ -2,7 +2,7 @@ use goethite_bitmap::{Bitmap, BitmapError, BitmapView, words_for};
 
 #[test]
 fn alloc_and_free_roundtrip() {
-    let mut bitmap = Bitmap::<2>::new_with_capacity(100);
+    let mut bitmap = Bitmap::<2>::with_bits(100);
     assert_eq!(bitmap.bits(), 100);
     assert!(bitmap.is_empty());
     assert_eq!(bitmap.used(), 0);
@@ -21,21 +21,21 @@ fn alloc_and_free_roundtrip() {
 }
 
 #[test]
-fn alloc_specific_and_errors() {
-    let mut bitmap = Bitmap::<1>::new_with_capacity(10);
+fn alloc_at_and_errors() {
+    let mut bitmap = Bitmap::<1>::with_bits(10);
 
-    bitmap.alloc_specific(7).unwrap();
-    assert_eq!(bitmap.alloc_specific(7), Err(BitmapError::AlreadySet));
+    bitmap.alloc_at(7).unwrap();
+    assert_eq!(bitmap.alloc_at(7), Err(BitmapError::AlreadySet));
     assert_eq!(bitmap.free(7), Ok(()));
     assert_eq!(bitmap.free(7), Err(BitmapError::AlreadyFree));
     assert_eq!(bitmap.get(10), Err(BitmapError::OutOfRange));
     assert_eq!(bitmap.set(10), Err(BitmapError::OutOfRange));
-    assert_eq!(bitmap.alloc_specific(10), Err(BitmapError::OutOfRange));
+    assert_eq!(bitmap.alloc_at(10), Err(BitmapError::OutOfRange));
 }
 
 #[test]
 fn range_allocation() {
-    let mut bitmap = Bitmap::<2>::new_with_capacity(64);
+    let mut bitmap = Bitmap::<2>::with_bits(64);
     assert_eq!(bitmap.alloc_range(4), Some(0));
     assert_eq!(bitmap.alloc_range(3), Some(4));
     assert_eq!(bitmap.alloc_range(0), None);
@@ -49,7 +49,7 @@ fn range_allocation() {
 
 #[test]
 fn iterators_and_find() {
-    let mut bitmap = Bitmap::<1>::new_with_capacity(16);
+    let mut bitmap = Bitmap::<1>::with_bits(16);
     for index in [1, 4, 5, 15] {
         bitmap.set(index).unwrap();
     }
@@ -99,10 +99,10 @@ fn conversions() {
 fn zero_copy_view() {
     let mut words = [0usize; 2];
     {
-        let mut view = BitmapView::new_with_capacity(&mut words, 70);
+        let mut view = BitmapView::with_bits(&mut words, 70);
         assert_eq!(view.bits(), 70);
         assert_eq!(view.alloc_range(3), Some(0));
-        view.alloc_specific(69).unwrap();
+        view.alloc_at(69).unwrap();
         assert_eq!(view.used(), 4);
         assert_eq!(view.iter_used().collect::<Vec<_>>(), vec![0, 1, 2, 69]);
     }

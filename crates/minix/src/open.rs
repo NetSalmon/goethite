@@ -15,7 +15,7 @@ use goethite_fs::{
 use super::{
     File, FileType, MinixFs,
     dir::{DirEntries, DirEntry, EntryFormat},
-    types::{DirEntryRaw, DiskInode, MinixFsMagic},
+    types::{RawDirEntry, DiskInode, MinixFsMagic},
 };
 
 impl<T> MinixFs<T> {
@@ -42,17 +42,17 @@ impl<T> MinixFs<T> {
     {
         let zones = self.data_zones(inode, device)?;
 
-        // 根据 superblock 的 magic 决定文件名长度：
+        // 根据 super_block 的 magic 决定文件名长度：
         // V1_30 → 30 字节，其余（V1_14）→ 14 字节。
-        let (entry_size, format) = match self.superblock.magic {
-            MinixFsMagic::V1_30 => (size_of::<DirEntryRaw<30>>(), EntryFormat::V1_30),
-            _ => (size_of::<DirEntryRaw<14>>(), EntryFormat::V1_14),
+        let (entry_size, format) = match self.super_block.magic {
+            MinixFsMagic::V1_30 => (size_of::<RawDirEntry<30>>(), EntryFormat::V1Len30),
+            _ => (size_of::<RawDirEntry<14>>(), EntryFormat::V1Len14),
         };
 
         Ok(DirEntries::new(
             self,
             device,
-            self.superblock.zone_size(),
+            self.super_block.zone_size(),
             zones,
             inode.size as usize,
             entry_size,
@@ -117,7 +117,7 @@ impl<T> MinixFs<T> {
             let next = self.read_inode(next_ino, device)?;
 
             // 符号链接：读取目标路径，把它的分量插回队首继续解析。
-            if next.mode.file_type() == FileType::LNK {
+            if next.mode.file_type() == FileType::SYMLINK {
                 hops += 1;
                 if hops > MAX_SYMLINK_HOPS {
                     return Ok(None); // 链接循环
@@ -137,7 +137,7 @@ impl<T> MinixFs<T> {
             }
 
             // 若后面还有分量，则本分量必须是目录。
-            if !components.is_empty() && next.mode.file_type() != FileType::DIR {
+            if !components.is_empty() && next.mode.file_type() != FileType::DIRECTORY {
                 return Ok(None); // 中间分量不是目录
             }
 
@@ -152,7 +152,7 @@ impl<T> MinixFs<T> {
             path.to_path_buf(),
             dir_ino,
             dir,
-            self.superblock.zone_size(),
+            self.super_block.zone_size(),
             zones,
         )))
     }

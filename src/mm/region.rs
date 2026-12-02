@@ -31,11 +31,11 @@ impl Region {
     }
 
     /// 返回该页块的起始物理地址（把伙伴系统给出的高半区虚拟地址转回物理地址）。
-    pub fn as_phys_addr(&self) -> PhysicalAddr {
-        VirtualAddr::from(self.start).as_paddr()
+    pub fn physical_addr(&self) -> PhysicalAddr {
+        VirtualAddr::from(self.start).to_physical_addr()
     }
 
-    /// 返回该物理块的字节大小（`1 << order << PAGE_SIZE_LOG_2`）。
+    /// 返回该物理块的字节大小（`1 << order << PAGE_SIZE_LOG2`）。
     pub fn byte_size(&self) -> usize {
         order_size(self.order)
     }
@@ -50,7 +50,7 @@ impl Region {
         self.start
     }
 
-    pub fn new(order: usize) -> Option<Self> {
+    pub fn try_new(order: usize) -> Option<Self> {
         let start = FRAME_ALLOCATOR.lock().alloc(order)?;
         Some(Self { start, order })
     }

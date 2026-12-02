@@ -8,7 +8,7 @@
 //! - [`Resource`]：设备在系统总线上的地址资源窗口（设备树 `reg` 区间），
 //!   并提供易失的 MMIO 读写；[`DeviceInfo`] 在此之上附加中断号；
 //! - [`mmio_regs`]：按寄存器偏移生成 MMIO 访问方法的宏；
-//! - [`FileType`] / [`Mode`]：UNIX `st_mode` 的文件类型与权限位（供文件系统复用）；
+//! - [`FileType`] / [`FileMode`]：UNIX `st_mode` 的文件类型与权限位（供文件系统复用）；
 //! - [`desc`]：从设备树（FDT）解析设备描述并建立索引；
 //! - [`driver`]：设备驱动注册表与设备-驱动双向匹配；
 //! - 具体驱动：`ns16550a`（UART）、`virtio_mmio`（传输层）、`virtio_blk`、
@@ -37,7 +37,7 @@ use alloc::{
 };
 use core::ops::Range;
 
-use desc::{DeviceDesc, DeviceId};
+use desc::{DeviceDescriptor, DeviceId};
 use driver::Driver;
 use goethite_config::DEVICE_ID_MINOR_BITS;
 use goethite_id_alloc::IdAlloc;
@@ -108,13 +108,13 @@ pub trait Device: Send + Sync {
 // 文件类型（mode 高 4 位，bits 15..12 的取值），与 POSIX `S_IF*` 一致。
 numeric! {
     pub enum FileType : u16 {
-        FIFO = 0o1,   // 命名管道  S_IFIFO
-        CHR = 0o2,    // 字符设备  S_IFCHR
-        DIR = 0o4,    // 目录      S_IFDIR
-        BLK = 0o6,    // 块设备    S_IFBLK
-        REG = 0o10,   // 普通文件  S_IFREG
-        LNK = 0o12,   // 符号链接  S_IFLNK
-        SOCK = 0o14,  // 套接字    S_IFSOCK
+        FIFO = 0o1,      // 命名管道  S_IFIFO
+        CHAR = 0o2,      // 字符设备  S_IFCHR
+        DIRECTORY = 0o4, // 目录      S_IFDIR
+        BLOCK = 0o6,     // 块设备    S_IFBLK
+        REGULAR = 0o10,  // 普通文件  S_IFREG
+        SYMLINK = 0o12,  // 符号链接  S_IFLNK
+        SOCKET = 0o14,   // 套接字    S_IFSOCK
     }
 }
 
@@ -126,7 +126,7 @@ numeric! {
 //                                rwx     rwx     rwx
 // ```
 bits! {
-    pub type Mode : u16 {
+    pub type FileMode : u16 {
         // 文件类型位（bits 15..12），取值见下方 `FileType` 枚举。
         file_type: FileType : 12 => 15,
 
@@ -165,12 +165,12 @@ pub struct DeviceNode {
     pub driver: Arc<dyn Driver>,
 
     /// 设备在文件系统 / 命名空间中的访问权限位。
-    pub mode: Mode,
+    pub mode: FileMode,
     /// 设备在 devfs 中的 Unix 设备名（按 [`Driver::naming`] 规则分配，如 `vda`、`ttyS0`）。
     pub name: String,
 
     /// 由设备树解析出的设备描述。
-    pub desc: Arc<DeviceDesc>,
+    pub descriptor: Arc<DeviceDescriptor>,
 }
 
 /// 设备在系统总线上的一个地址资源窗口（对应设备树的 `reg` 区间）。
@@ -199,8 +199,8 @@ impl Resource {
 
     /// 窗口起始物理地址对应的内核虚拟地址。
     #[inline]
-    pub fn as_vaddr(&self) -> VirtualAddr {
-        PhysicalAddr::from(self.start).as_vaddr()
+    pub fn virtual_addr(&self) -> VirtualAddr {
+        PhysicalAddr::from(self.start).to_virtual_addr()
     }
 
     /// 从 `start + offset` 处读取一个 `T`（易失读）。
@@ -212,7 +212,7 @@ impl Resource {
     #[inline]
     pub fn read<T>(&self, offset: usize) -> T {
         let ptr = PhysicalAddr::from(self.start + offset)
-            .as_vaddr()
+            .to_virtual_addr()
             .as_ptr::<T>();
         unsafe { ptr.read_volatile() }
     }
@@ -226,7 +226,7 @@ impl Resource {
     #[inline]
     pub fn write<T>(&self, offset: usize, value: T) {
         let ptr = PhysicalAddr::from(self.start + offset)
-            .as_vaddr()
+            .to_virtual_addr()
             .as_mut_ptr::<T>();
         unsafe { ptr.write_volatile(value) }
     }
@@ -243,7 +243,7 @@ impl From<Range<usize>> for Resource {
 
 /// 一台设备的硬件描述：一段 MMIO 资源窗口与可选的中断号。
 ///
-/// 从 [`DeviceDesc`] 解析而来，供驱动通过 `mmio_regs!` 生成的寄存器访问方法
+/// 从 [`DeviceDescriptor`] 解析而来，供驱动通过 `mmio_regs!` 生成的寄存器访问方法
 /// 使用（访问 `device.mmio`）。
 #[derive(Debug, Clone, Copy)]
 pub struct DeviceInfo {
@@ -262,9 +262,9 @@ impl DeviceInfo {
     /// 从设备树描述中取出首个 MMIO 窗口与首个中断号。
     ///
     /// 设备描述不含 `reg` 时返回 `None`。
-    pub fn from_desc(desc: &DeviceDesc) -> Option<Self> {
+    pub fn from_descriptor(desc: &DeviceDescriptor) -> Option<Self> {
         let mmio = *desc.resources.first()?;
-        Some(Self::new(mmio, desc.irq.first().copied()))
+        Some(Self::new(mmio, desc.irqs.first().copied()))
     }
 }
 
@@ -274,9 +274,9 @@ impl DeviceInfo {
 /// 启动早期（尚未切换页表）的低地址本身即物理地址，原样返回。用于把
 /// virtio 描述符、fw_cfg DMA 缓冲等交给设备直接访问。
 #[inline]
-pub fn virt_to_phys(addr: usize) -> usize {
+pub fn virtual_to_physical(addr: usize) -> usize {
     if addr >= goethite_config::KERNEL_OFFSET {
-        *VirtualAddr::from(addr).as_paddr()
+        *VirtualAddr::from(addr).to_physical_addr()
     } else {
         addr
     }
@@ -334,8 +334,13 @@ macro_rules! mmio_regs {
 
 /// 内核预设的主设备号。
 pub mod preset {
+    /// 无底层设备的虚拟文件系统匿名设备号（类似 Linux `UNNAMED_MAJOR`）。
+    ///
+    /// 该主设备号由 [`DeviceManager`](super::DeviceManager) 内部预留，不向普通驱动开放，
+    /// 通过 [`DeviceManager::alloc_anon_dev`](super::DeviceManager::alloc_anon_dev) 分配。
+    pub const UNNAMED: usize = 0;
     /// 内存类设备（`/dev/mem`、`/dev/null`、`/dev/zero` 等）。
-    pub const MEM: usize = 1;
+    pub const MEMORY: usize = 1;
     /// 终端 / 串口设备（`/dev/ttyS0` 等）。
     pub const TTY: usize = 2;
     /// 块设备（`/dev/vda`、`/dev/vdb` 等）。
@@ -345,17 +350,17 @@ pub mod preset {
     /// 网络设备（`/dev/eth0` 等）。
     pub const NET: usize = 5;
     /// 帧缓冲显示设备（`/dev/fb0` 等）。
-    pub const FB: usize = 6;
+    pub const FRAMEBUFFER: usize = 6;
 }
 
 /// 全部内核预设主设备号，在 [`DeviceManager::new`] 时预留。
 pub const PRESET_MAJORS: [usize; 6] = [
-    preset::MEM,
+    preset::MEMORY,
     preset::TTY,
     preset::BLOCK,
     preset::MISC,
     preset::NET,
-    preset::FB,
+    preset::FRAMEBUFFER,
 ];
 
 /// 设备节点在 devfs 中的 Unix 命名规则，由 [`Driver::naming`] 声明。
@@ -371,12 +376,12 @@ pub enum DeviceNaming {
     /// （如硬件熵源 `hwrng`、`hwrng1`）。
     SingleOrNumeric(&'static str),
     /// 直接沿用设备描述中的名称（如虚拟设备 `null`、`zero`、`stdin`、`stdout`、`stderr`）。
-    DescName,
+    DescriptorName,
 }
 
 impl DeviceNaming {
     /// 按规则与同类设备序号 `index`（从 0 起）生成设备节点名。
-    pub fn format(self, index: usize, desc_name: &str) -> String {
+    pub fn format(self, index: usize, descriptor_name: &str) -> String {
         match self {
             Self::Alpha(prefix) => {
                 let mut name = String::from(prefix);
@@ -391,7 +396,7 @@ impl DeviceNaming {
                     alloc::format!("{prefix}{index}")
                 }
             }
-            Self::DescName => String::from(desc_name),
+            Self::DescriptorName => String::from(descriptor_name),
         }
     }
 }
@@ -447,6 +452,13 @@ impl DeviceManager {
         let mut ids =
             IdAlloc::from_range(DeviceId::from(0)..DeviceId::from(goethite_config::DEVICE_ID_MAX))
                 .expect("device id range must be valid");
+
+        // 预留 major = 0 给无底层设备的虚拟文件系统（类似 Linux `UNNAMED_MAJOR`），
+        // 同时预占 minor = 0（保留为“未设置”），后续匿名设备号从 (0, 1) 起分配。
+        ids.alloc_major_at(DeviceId::from_parts(preset::UNNAMED, 0))
+            .expect("unnamed major 0 must fit in the device id range");
+        ids.alloc_at(DeviceId::from_parts(preset::UNNAMED, 0))
+            .expect("unnamed minor 0 must be reservable");
 
         for &major in &PRESET_MAJORS {
             ids.alloc_major_at(DeviceId::from_parts(major, 0))
@@ -522,10 +534,10 @@ impl DeviceManager {
     pub fn register(
         &mut self,
         major: usize,
-        desc: Arc<DeviceDesc>,
+        descriptor: Arc<DeviceDescriptor>,
         device: Arc<dyn Device>,
         driver: Arc<dyn Driver>,
-        mode: Mode,
+        mode: FileMode,
     ) -> Result<DeviceId, DeviceError> {
         if !self.claimed_majors.contains(&major) {
             return Err(DeviceError::InvalidMajor);
@@ -535,7 +547,7 @@ impl DeviceManager {
             .ids
             .alloc_minor(DeviceId::from_parts(major, 0))
             .ok_or(DeviceError::AllocFailed)?;
-        let name = driver.naming().format(id.minor(), &desc.name);
+        let name = driver.naming().format(id.minor(), &descriptor.name);
 
         let node = Arc::new(DeviceNode {
             id,
@@ -543,7 +555,7 @@ impl DeviceManager {
             driver,
             mode,
             name: name.clone(),
-            desc,
+            descriptor,
         });
 
         self.devices.insert(id, node);
@@ -603,6 +615,30 @@ impl DeviceManager {
         self.ids.dealloc(id).ok();
 
         Ok(())
+    }
+
+    /// 为无底层设备的虚拟文件系统分配一个匿名设备号（`major = 0`，`minor >= 1`）。
+    ///
+    /// # Errors
+    ///
+    /// - [`DeviceError::AllocFailed`]：`major = 0` 下的从设备号空间已耗尽。
+    pub fn alloc_anonymous_device(&mut self) -> Result<DeviceId, DeviceError> {
+        self.ids
+            .alloc_minor(DeviceId::from_parts(preset::UNNAMED, 0))
+            .ok_or(DeviceError::AllocFailed)
+    }
+
+    /// 归还一个匿名设备号（要求 `major == 0` 且 `minor != 0`）。
+    ///
+    /// # Errors
+    ///
+    /// - [`DeviceError::InvalidMajor`]：不是合法的匿名设备号。
+    /// - [`DeviceError::NotFound`]：该匿名设备号未被分配。
+    pub fn dealloc_anonymous_device(&mut self, id: DeviceId) -> Result<(), DeviceError> {
+        if id.major() != preset::UNNAMED || id.minor() == 0 {
+            return Err(DeviceError::InvalidMajor);
+        }
+        self.ids.dealloc(id).map_err(|_| DeviceError::NotFound)
     }
 }
 

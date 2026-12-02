@@ -162,7 +162,7 @@ pub fn const_val(attr: TokenStream, item: TokenStream) -> TokenStream {
             match ident.to_string().as_str() {
                 "usize" | "u8" | "u16" | "u32" | "u64" | "u128" | "isize" | "i8" | "i16"
                 | "i32" | "i64" | "i128" => {
-                    let mut function = String::from("parse_digit_");
+                    let mut function = String::from("parse_");
                     function.push_str(ty.to_token_stream().to_string().as_str());
                     let function = syn::Ident::new(function.as_str(), name.span());
 

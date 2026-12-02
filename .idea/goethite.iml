@@ -76,6 +76,8 @@
       <sourceFolder url="file://$MODULE_DIR$/userland/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/crates/tmpfs/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/crates/tmpfs/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/goethite-hash/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/hash/src" isTestSource="false" />
       <excludeFolder url="file://$MODULE_DIR$/target" />
     </content>
     <orderEntry type="inheritedJdk" />

@@ -32,7 +32,7 @@ pub const fn ilog2_ceil(size: usize) -> usize {
 
 /// 将 `addr` 向上对齐到 `align` 的整数倍（`align` 必须是 2 的幂）。
 #[inline(always)]
-pub const fn align(addr: usize, align: usize) -> usize {
+pub const fn align_up(addr: usize, align: usize) -> usize {
     let mask = align.wrapping_sub(1);
     addr.wrapping_add(mask) & !mask
 }
@@ -41,7 +41,7 @@ pub const fn align(addr: usize, align: usize) -> usize {
 #[const_val]
 pub const BUDDY_MAX_ORDER: usize = 11;
 /// 页大小以 2 为底的对数，等价于 `ilog2(PAGE_SIZE)`。
-pub const PAGE_SIZE_LOG_2: usize = ilog2_ceil(PAGE_SIZE);
+pub const PAGE_SIZE_LOG2: usize = ilog2_ceil(PAGE_SIZE);
 /// 内核堆（SLUB/heap）允许的最大大小（20 MiB）。
 #[const_val]
 pub const MAX_KERNEL_HEAP_SIZE: usize = 20 * 1024 * 1024;
@@ -52,7 +52,7 @@ pub const SLUB_MAX_ORDER: usize = 12;
 #[const_val(min = 3)]
 pub const SLUB_MIN_ORDER: usize = 4;
 /// SLUB 缓存数量（`SLUB_MAX_ORDER - SLUB_MIN_ORDER`），即 `SlowCaches` 数组长度。
-pub const CACHES_MAX: usize = SLUB_MAX_ORDER - SLUB_MIN_ORDER;
+pub const SLUB_MAX_CACHES: usize = SLUB_MAX_ORDER - SLUB_MIN_ORDER;
 
 /// 每个 SLUB 页最少容纳的对象数，不足则尝试扩大页大小。
 pub const SLUB_MIN_OBJECTS: usize = 4;
@@ -61,7 +61,7 @@ pub const SLUB_MAX_PAGE_SIZE: usize = 1 << 20;
 
 /// 单次恒等映射的块大小（8 MiB）。分块映射可以限制单次页表更新的工作量，
 /// 也避免启动阶段一次性占用过多内存管理器资源。
-pub const IDENTITY_MAP_CHUNK: usize = 8 * 1024 * 1024;
+pub const IDENTITY_MAP_CHUNK_SIZE: usize = 8 * 1024 * 1024;
 
 /// 内核虚拟地址偏移：物理地址加上该值得到内核虚拟地址（对应链接脚本 `KERNEL_OFFSET`）。
 pub const KERNEL_OFFSET: usize = 0xffff_ffc0_0000_0000;
@@ -77,7 +77,7 @@ pub const USER_STACK_TOP: usize = 0x1_0000_0000;
 pub const USER_STACK_LOWER_BOUND: usize = USER_STACK_TOP - USER_STACK_SIZE;
 
 /// 单级页表的页表项数量（RISC-V Sv39 每级固定 512 项）。
-pub const PTE_NUMBER: usize = 512;
+pub const PTE_COUNT: usize = 512;
 
 pub const fn vpn2(addr: usize) -> usize {
     const MASK: usize = ((1 << (38 - 30 + 1)) - 1) << 30;
@@ -87,3 +87,5 @@ pub const fn vpn2(addr: usize) -> usize {
 pub const KERNEL_PTE_START: usize = vpn2(KERNEL_OFFSET);
 
 pub const PAGE_TABLE_SIZE: usize = 512;
+/// Kernel Stack Size limit 16KiB
+pub const KERNEL_STACK_SIZE: usize = 0x1000 * 16;

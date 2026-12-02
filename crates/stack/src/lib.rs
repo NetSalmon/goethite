@@ -43,8 +43,7 @@ pub use raw::{
     AT_FLAGS, AT_GID, AT_HWCAP, AT_HWCAP2, AT_IGNORE, AT_NOTELF, AT_NULL, AT_PAGESZ, AT_PHDR,
     AT_PHENT, AT_PHNUM, AT_PLATFORM, AT_RANDOM, AT_SECURE, AT_SYSINFO, AT_SYSINFO_EHDR, AT_UID,
     AUX_ENTRY_SIZE, Args, AuxEntry, AuxValues, EnvVars, GOETHITE_STACK_MAGIC, HEADER_SIZE, Header,
-    PAIR_SIZE, Pair, STRING_ID_SIZE, STRING_REF_SIZE, StringId, StringPool, StringRef,
-    StringTable,
+    PAIR_SIZE, Pair, STRING_ID_SIZE, STRING_REF_SIZE, StringId, StringPool, StringRef, StringTable,
 };
 pub use ser::{Input, required_len, write};
 pub use view::{ArgsIter, AuxvIter, EnvIter, StackRef, TryArgsIter, TryAuxvIter, TryEnvIter};

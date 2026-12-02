@@ -13,7 +13,7 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use goethite_riscv64::{disable_interrupt, enable_interrupt};
+use goethite_riscv64::{disable_interrupts, restore_interrupts};
 
 const WRITER: usize = 1;
 const READER: usize = 2;
@@ -48,7 +48,7 @@ impl<T> RwLock<T> {
 
     /// 获取读锁。有写者等待时不会接纳新的读者。
     pub fn read(&self) -> RwLockReadGuard<'_, T> {
-        let sie = disable_interrupt();
+        let sie = disable_interrupts();
 
         loop {
             if self.waiting_writers.load(Ordering::Acquire) != 0 {
@@ -79,7 +79,7 @@ impl<T> RwLock<T> {
 
     /// 获取写锁。等待中的写者会阻止后续读者进入。
     pub fn write(&self) -> RwLockWriteGuard<'_, T> {
-        let sie = disable_interrupt();
+        let sie = disable_interrupts();
         self.waiting_writers.fetch_add(1, Ordering::AcqRel);
 
         loop {
@@ -114,7 +114,7 @@ impl<T> Deref for RwLockReadGuard<'_, T> {
 impl<T> Drop for RwLockReadGuard<'_, T> {
     fn drop(&mut self) {
         self.lock.state.fetch_sub(READER, Ordering::Release);
-        enable_interrupt(self.sie);
+        restore_interrupts(self.sie);
     }
 }
 
@@ -149,6 +149,6 @@ impl<T> DerefMut for RwLockWriteGuard<'_, T> {
 impl<T> Drop for RwLockWriteGuard<'_, T> {
     fn drop(&mut self) {
         self.lock.state.store(0, Ordering::Release);
-        enable_interrupt(self.sie);
+        restore_interrupts(self.sie);
     }
 }

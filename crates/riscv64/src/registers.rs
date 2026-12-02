@@ -39,7 +39,7 @@ pub mod gpr {
 #[allow(unused)]
 #[derive(Debug, Clone, Default)]
 pub struct Registers {
-    pub _zero: u64,
+    pub zero: u64,
     pub ra: u64,
     pub sp: u64,
     pub gp: u64,
@@ -76,7 +76,7 @@ pub struct Registers {
 impl Registers {
     pub const fn new() -> Self {
         Self {
-            _zero: 0,
+            zero: 0,
             ra: 0,
             sp: 0,
             gp: 0,

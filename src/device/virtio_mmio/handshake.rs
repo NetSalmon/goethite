@@ -20,17 +20,17 @@ pub struct QueueConfig {
 
 #[must_use]
 pub struct HandshakeBegin<'a> {
-    cfg: &'a mut VirtQueueConfig,
+    config: &'a mut VirtQueueConfig,
 }
 
 #[must_use]
 pub struct FeaturesNegotiated<'a> {
-    cfg: &'a mut VirtQueueConfig,
+    config: &'a mut VirtQueueConfig,
 }
 
 #[must_use]
 pub struct QueuesReady<'a> {
-    cfg: &'a mut VirtQueueConfig,
+    config: &'a mut VirtQueueConfig,
     queues: Vec<VirtQueue>,
 }
 
@@ -46,7 +46,7 @@ impl VirtQueueConfig {
         status.set_driver(true);
         self.write_status(status.into());
 
-        HandshakeBegin { cfg: self }
+        HandshakeBegin { config: self }
     }
 }
 
@@ -56,15 +56,15 @@ impl<'a> HandshakeBegin<'a> {
         self,
         negotiate: impl FnOnce(u32) -> u32,
     ) -> Result<FeaturesNegotiated<'a>, DeviceError> {
-        self.cfg.write_device_features_sel(0);
-        let features: u32 = self.cfg.device_features();
+        self.config.write_device_features_sel(0);
+        let features: u32 = self.config.device_features();
 
         let negotiated = negotiate(features);
 
-        self.cfg.write_driver_features_sel(0);
-        self.cfg.write_driver_features(negotiated);
+        self.config.write_driver_features_sel(0);
+        self.config.write_driver_features(negotiated);
 
-        Self::commit_features(self.cfg)
+        Self::commit_features(self.config)
     }
 
     /// modern（v2）特性协商：分别读取低 / 高 32 位设备特性并回写驱动特性。
@@ -72,37 +72,37 @@ impl<'a> HandshakeBegin<'a> {
         self,
         negotiate: impl FnOnce(u32, u32) -> (u32, u32),
     ) -> Result<FeaturesNegotiated<'a>, DeviceError> {
-        self.cfg.write_device_features_sel(0);
-        let features_low: u32 = self.cfg.device_features();
+        self.config.write_device_features_sel(0);
+        let features_low: u32 = self.config.device_features();
 
-        self.cfg.write_device_features_sel(1);
-        let features_high: u32 = self.cfg.device_features();
+        self.config.write_device_features_sel(1);
+        let features_high: u32 = self.config.device_features();
 
         let (negotiated_low, negotiated_high) = negotiate(features_low, features_high);
 
-        self.cfg.write_driver_features_sel(0);
-        self.cfg.write_driver_features(negotiated_low);
+        self.config.write_driver_features_sel(0);
+        self.config.write_driver_features(negotiated_low);
 
-        self.cfg.write_driver_features_sel(1);
-        self.cfg.write_driver_features(negotiated_high);
+        self.config.write_driver_features_sel(1);
+        self.config.write_driver_features(negotiated_high);
 
-        Self::commit_features(self.cfg)
+        Self::commit_features(self.config)
     }
 
-    fn commit_features(cfg: &mut VirtQueueConfig) -> Result<FeaturesNegotiated<'_>, DeviceError> {
-        let mut status: DeviceStatus = cfg.status().into();
+    fn commit_features(config: &mut VirtQueueConfig) -> Result<FeaturesNegotiated<'_>, DeviceError> {
+        let mut status: DeviceStatus = config.status().into();
         status.set_features_ok(true);
-        cfg.write_status(status.into());
+        config.write_status(status.into());
 
-        let got_status: DeviceStatus = cfg.status().into();
+        let got_status: DeviceStatus = config.status().into();
         if !got_status.features_ok() {
             let mut failed = got_status;
             failed.set_failed(true);
-            cfg.write_status(failed.into());
+            config.write_status(failed.into());
             return Err(DeviceError::NotReady);
         }
 
-        Ok(FeaturesNegotiated { cfg })
+        Ok(FeaturesNegotiated { config })
     }
 }
 
@@ -114,45 +114,45 @@ impl<'a> FeaturesNegotiated<'a> {
 
     /// 配置一组队列。
     pub fn setup_queues(self, configs: &[QueueConfig]) -> Result<QueuesReady<'a>, DeviceError> {
-        let version = self.cfg.version();
+        let version = self.config.version();
         let mut queues = Vec::new();
 
         for qcfg in configs {
-            self.cfg.write_queue_sel(qcfg.index);
+            self.config.write_queue_sel(qcfg.index);
 
-            let num_max = self.cfg.queue_num_max();
+            let num_max = self.config.queue_num_max();
             if qcfg.size > num_max {
                 return Err(DeviceError::NotReady);
             }
-            self.cfg.write_queue_num(qcfg.size);
+            self.config.write_queue_num(qcfg.size);
 
             let virtq = VirtQueue::new()?;
 
             if version == VIRTIO_VERSION_LEGACY {
-                self.cfg.write_guest_page_size(4096);
+                self.config.write_guest_page_size(4096);
                 // used 环按页对齐，与 Queue 布局保持一致。
-                self.cfg.write_queue_align(4096);
+                self.config.write_queue_align(4096);
 
                 let pa = PhysicalAddr::from(virtq.address() as usize);
-                self.cfg.write_queue_pfn(pa.ppn() as u32);
+                self.config.write_queue_pfn(pa.ppn() as u32);
             } else {
-                self.cfg.write_queue_desc_low(virtq.desc_addr() as u32);
-                self.cfg
-                    .write_queue_desc_high((virtq.desc_addr() >> 32) as u32);
-                self.cfg.write_queue_driver_low(virtq.avail_addr() as u32);
-                self.cfg
-                    .write_queue_driver_high((virtq.avail_addr() >> 32) as u32);
-                self.cfg.write_queue_device_low(virtq.used_addr() as u32);
-                self.cfg
+                self.config.write_queue_desc_low(virtq.descriptor_addr() as u32);
+                self.config
+                    .write_queue_desc_high((virtq.descriptor_addr() >> 32) as u32);
+                self.config.write_queue_driver_low(virtq.available_addr() as u32);
+                self.config
+                    .write_queue_driver_high((virtq.available_addr() >> 32) as u32);
+                self.config.write_queue_device_low(virtq.used_addr() as u32);
+                self.config
                     .write_queue_device_high((virtq.used_addr() >> 32) as u32);
-                self.cfg.write_queue_ready(1);
+                self.config.write_queue_ready(1);
             }
 
             queues.push(virtq);
         }
 
         Ok(QueuesReady {
-            cfg: self.cfg,
+            config: self.config,
             queues,
         })
     }
@@ -173,37 +173,37 @@ impl<'a> QueuesReady<'a> {
     }
 
     fn add_queues(&mut self, configs: &[QueueConfig]) -> Result<(), DeviceError> {
-        let version = self.cfg.version();
+        let version = self.config.version();
 
         for qcfg in configs {
-            self.cfg.write_queue_sel(qcfg.index);
+            self.config.write_queue_sel(qcfg.index);
 
-            let num_max = self.cfg.queue_num_max();
+            let num_max = self.config.queue_num_max();
             if qcfg.size > num_max {
                 return Err(DeviceError::NotReady);
             }
-            self.cfg.write_queue_num(qcfg.size);
+            self.config.write_queue_num(qcfg.size);
 
             let virtq = VirtQueue::new()?;
 
             if version == VIRTIO_VERSION_LEGACY {
-                self.cfg.write_guest_page_size(4096);
+                self.config.write_guest_page_size(4096);
                 // used 环按页对齐，与 Queue 布局保持一致。
-                self.cfg.write_queue_align(4096);
+                self.config.write_queue_align(4096);
 
                 let pa = PhysicalAddr::from(virtq.address() as usize);
-                self.cfg.write_queue_pfn(pa.ppn() as u32);
+                self.config.write_queue_pfn(pa.ppn() as u32);
             } else {
-                self.cfg.write_queue_desc_low(virtq.desc_addr() as u32);
-                self.cfg
-                    .write_queue_desc_high((virtq.desc_addr() >> 32) as u32);
-                self.cfg.write_queue_driver_low(virtq.avail_addr() as u32);
-                self.cfg
-                    .write_queue_driver_high((virtq.avail_addr() >> 32) as u32);
-                self.cfg.write_queue_device_low(virtq.used_addr() as u32);
-                self.cfg
+                self.config.write_queue_desc_low(virtq.descriptor_addr() as u32);
+                self.config
+                    .write_queue_desc_high((virtq.descriptor_addr() >> 32) as u32);
+                self.config.write_queue_driver_low(virtq.available_addr() as u32);
+                self.config
+                    .write_queue_driver_high((virtq.available_addr() >> 32) as u32);
+                self.config.write_queue_device_low(virtq.used_addr() as u32);
+                self.config
                     .write_queue_device_high((virtq.used_addr() >> 32) as u32);
-                self.cfg.write_queue_ready(1);
+                self.config.write_queue_ready(1);
             }
 
             self.queues.push(virtq);
@@ -221,9 +221,9 @@ impl<'a> QueuesReady<'a> {
 
     /// 置位 DRIVER_OK 并交出已配置的队列。
     pub fn finish(self) -> Vec<VirtQueue> {
-        let mut status: DeviceStatus = self.cfg.status().into();
+        let mut status: DeviceStatus = self.config.status().into();
         status.set_driver_ok(true);
-        self.cfg.write_status(status.into());
+        self.config.write_status(status.into());
         self.queues
     }
 }

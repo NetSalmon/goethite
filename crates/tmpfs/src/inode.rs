@@ -11,7 +11,7 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use goethite_fs::{
     device::Whence,
     error::{FsError, FsResult},
-    types::{FileType, Mode},
+    types::{FileType, FileMode},
     vfs::{DirEntry, OpenFlags, Stat, file_ops::FileOps},
 };
 use goethite_sync::{RwLock, SpinLock};
@@ -55,7 +55,7 @@ impl Quota {
         *used = used.saturating_sub(delta);
     }
 
-    pub(crate) fn used(&self) -> usize {
+    pub(crate) fn used_bytes(&self) -> usize {
         *self.used_bytes.lock()
     }
 
@@ -67,7 +67,7 @@ impl Quota {
 /// 内存节点负载。
 pub(crate) enum NodeKind {
     Regular(Vec<u8>),
-    Dir {
+    Directory {
         parent: Weak<TmpInode>,
         entries: BTreeMap<String, Arc<TmpInode>>,
     },
@@ -75,11 +75,11 @@ pub(crate) enum NodeKind {
 }
 
 pub(crate) struct InodeInner {
-    pub(crate) mode: Mode,
+    pub(crate) mode: FileMode,
     pub(crate) uid: u32,
     pub(crate) gid: u32,
-    pub(crate) mtime: i64,
-    pub(crate) nlinks: u32,
+    pub(crate) modified_time: i64,
+    pub(crate) link_count: u32,
     pub(crate) kind: NodeKind,
 }
 
@@ -88,45 +88,45 @@ pub(crate) struct InodeInner {
 /// 当最后一个指向本 inode 的引用（目录项与所有已打开文件）都释放后，
 /// `Drop` 自动向 [`Quota`] 归还该文件占用的数据字节数。
 pub(crate) struct TmpInode {
-    pub(crate) ino: u64,
+    pub(crate) inode_id: u64,
     pub(crate) quota: Arc<Quota>,
     pub(crate) inner: RwLock<InodeInner>,
 }
 
 impl TmpInode {
-    pub(crate) fn new_regular(ino: u64, mut mode: Mode, quota: Arc<Quota>) -> Arc<Self> {
-        mode.set_file_type(FileType::REG);
+    pub(crate) fn new_regular(inode_id: u64, mut mode: FileMode, quota: Arc<Quota>) -> Arc<Self> {
+        mode.set_file_type(FileType::REGULAR);
         Arc::new(Self {
-            ino,
+            inode_id,
             quota,
             inner: RwLock::new(InodeInner {
                 mode,
                 uid: 0,
                 gid: 0,
-                mtime: 0,
-                nlinks: 1,
+                modified_time: 0,
+                link_count: 1,
                 kind: NodeKind::Regular(Vec::new()),
             }),
         })
     }
 
-    pub(crate) fn new_dir(
-        ino: u64,
-        mut mode: Mode,
+    pub(crate) fn new_directory(
+        inode_id: u64,
+        mut mode: FileMode,
         parent: Weak<TmpInode>,
         quota: Arc<Quota>,
     ) -> Arc<Self> {
-        mode.set_file_type(FileType::DIR);
+        mode.set_file_type(FileType::DIRECTORY);
         Arc::new(Self {
-            ino,
+            inode_id,
             quota,
             inner: RwLock::new(InodeInner {
                 mode,
                 uid: 0,
                 gid: 0,
-                mtime: 0,
-                nlinks: 2,
-                kind: NodeKind::Dir {
+                modified_time: 0,
+                link_count: 2,
+                kind: NodeKind::Directory {
                     parent,
                     entries: BTreeMap::new(),
                 },
@@ -134,22 +134,22 @@ impl TmpInode {
         })
     }
 
-    pub(crate) fn new_symlink(ino: u64, target: String, quota: Arc<Quota>) -> Arc<Self> {
-        let mode = Mode::builder()
-            .set_file_type(FileType::LNK)
+    pub(crate) fn new_symlink(inode_id: u64, target: String, quota: Arc<Quota>) -> Arc<Self> {
+        let mode = FileMode::builder()
+            .set_file_type(FileType::SYMLINK)
             .set_user(0o7)
             .set_group(0o7)
             .set_other(0o7)
             .build();
         Arc::new(Self {
-            ino,
+            inode_id,
             quota,
             inner: RwLock::new(InodeInner {
                 mode,
                 uid: 0,
                 gid: 0,
-                mtime: 0,
-                nlinks: 1,
+                modified_time: 0,
+                link_count: 1,
                 kind: NodeKind::Symlink(target),
             }),
         })
@@ -163,15 +163,16 @@ impl TmpInode {
         let inner = self.inner.read();
         let size = match &inner.kind {
             NodeKind::Regular(data) => data.len() as u64,
-            NodeKind::Dir { entries, .. } => entries.len() as u64,
+            NodeKind::Directory { entries, .. } => entries.len() as u64,
             NodeKind::Symlink(target) => target.len() as u64,
         };
         Stat {
-            ino: self.ino,
+            device_id: 0,
+            inode_id: self.inode_id,
             mode: inner.mode,
             size,
-            nlinks: inner.nlinks,
-            mtime: inner.mtime,
+            link_count: inner.link_count,
+            modified_time: inner.modified_time,
             uid: inner.uid,
             gid: inner.gid,
         }
@@ -187,26 +188,26 @@ impl TmpInode {
                 self.quota.release(freed);
                 Ok(())
             }
-            NodeKind::Dir { .. } => Err(FsError::IsDir),
-            NodeKind::Symlink(_) => Err(FsError::Invalid),
+            NodeKind::Directory { .. } => Err(FsError::IsDirectory),
+            NodeKind::Symlink(_) => Err(FsError::InvalidArgument),
         }
     }
 
-    /// 目录的父目录（根目录返回自身）；非目录返回 [`FsError::NotDir`]。
+    /// 目录的父目录（根目录返回自身）；非目录返回 [`FsError::NotDirectory`]。
     pub(crate) fn parent_or_self(self: &Arc<Self>) -> FsResult<Arc<Self>> {
         let inner = self.inner.read();
         match &inner.kind {
-            NodeKind::Dir { parent, .. } => Ok(parent.upgrade().unwrap_or_else(|| self.clone())),
-            _ => Err(FsError::NotDir),
+            NodeKind::Directory { parent, .. } => Ok(parent.upgrade().unwrap_or_else(|| self.clone())),
+            _ => Err(FsError::NotDirectory),
         }
     }
 
-    /// 在目录中查找直接子项；非目录返回 [`FsError::NotDir`]。
+    /// 在目录中查找直接子项；非目录返回 [`FsError::NotDirectory`]。
     pub(crate) fn lookup(&self, name: &str) -> FsResult<Option<Arc<Self>>> {
         let inner = self.inner.read();
         match &inner.kind {
-            NodeKind::Dir { entries, .. } => Ok(entries.get(name).cloned()),
-            _ => Err(FsError::NotDir),
+            NodeKind::Directory { entries, .. } => Ok(entries.get(name).cloned()),
+            _ => Err(FsError::NotDirectory),
         }
     }
 }
@@ -239,9 +240,9 @@ impl FileOps for TmpFileOps {
         }
         let inner = self.inode.inner.read();
         let NodeKind::Regular(data) = &inner.kind else {
-            return Err(FsError::IsDir);
+            return Err(FsError::IsDirectory);
         };
-        let offset = usize::try_from(offset).map_err(|_| FsError::Invalid)?;
+        let offset = usize::try_from(offset).map_err(|_| FsError::InvalidArgument)?;
         if offset >= data.len() || buf.is_empty() {
             return Ok(0);
         }
@@ -257,12 +258,12 @@ impl FileOps for TmpFileOps {
         if buf.is_empty() {
             return Ok(0);
         }
-        let offset = usize::try_from(offset).map_err(|_| FsError::Invalid)?;
-        let end = offset.checked_add(buf.len()).ok_or(FsError::Invalid)?;
+        let offset = usize::try_from(offset).map_err(|_| FsError::InvalidArgument)?;
+        let end = offset.checked_add(buf.len()).ok_or(FsError::InvalidArgument)?;
 
         let mut inner = self.inode.inner.write();
         let NodeKind::Regular(data) = &mut inner.kind else {
-            return Err(FsError::IsDir);
+            return Err(FsError::IsDirectory);
         };
         if end > data.len() {
             self.inode.quota.try_reserve(end - data.len())?;
@@ -276,19 +277,19 @@ impl FileOps for TmpFileOps {
         let size = {
             let inner = self.inode.inner.read();
             let NodeKind::Regular(data) = &inner.kind else {
-                return Err(FsError::IsDir);
+                return Err(FsError::IsDirectory);
             };
-            i64::try_from(data.len()).map_err(|_| FsError::Invalid)?
+            i64::try_from(data.len()).map_err(|_| FsError::InvalidArgument)?
         };
         let base = match whence {
-            Whence::SEEK_SET => 0i64,
-            Whence::SEEK_CUR => i64::try_from(current).map_err(|_| FsError::Invalid)?,
-            Whence::SEEK_END => size,
-            _ => return Err(FsError::Invalid),
+            Whence::START => 0i64,
+            Whence::CURRENT => i64::try_from(current).map_err(|_| FsError::InvalidArgument)?,
+            Whence::END => size,
+            _ => return Err(FsError::InvalidArgument),
         };
-        let target = base.checked_add(offset).ok_or(FsError::Invalid)?;
+        let target = base.checked_add(offset).ok_or(FsError::InvalidArgument)?;
         if target < 0 {
-            return Err(FsError::Invalid);
+            return Err(FsError::InvalidArgument);
         }
         Ok(target)
     }
@@ -309,10 +310,10 @@ impl TmpDirOps {
     pub(crate) fn snapshot(inode: Arc<TmpInode>) -> FsResult<Self> {
         let (parent_ino, children) = {
             let inner = inode.inner.read();
-            let NodeKind::Dir { parent, entries } = &inner.kind else {
-                return Err(FsError::NotDir);
+            let NodeKind::Directory { parent, entries } = &inner.kind else {
+                return Err(FsError::NotDirectory);
             };
-            let parent_ino = parent.upgrade().map_or(inode.ino, |p| p.ino);
+            let parent_ino = parent.upgrade().map_or(inode.inode_id, |p| p.inode_id);
             let children: Vec<(String, Arc<TmpInode>)> = entries
                 .iter()
                 .map(|(k, v)| (k.clone(), v.clone()))
@@ -322,18 +323,18 @@ impl TmpDirOps {
 
         let mut list = Vec::with_capacity(children.len() + 2);
         list.push(DirEntry {
-            ino: inode.ino,
+            inode_id: inode.inode_id,
             name: String::from("."),
-            file_type: FileType::DIR,
+            file_type: FileType::DIRECTORY,
         });
         list.push(DirEntry {
-            ino: parent_ino,
+            inode_id: parent_ino,
             name: String::from(".."),
-            file_type: FileType::DIR,
+            file_type: FileType::DIRECTORY,
         });
         for (name, child) in children {
             list.push(DirEntry {
-                ino: child.ino,
+                inode_id: child.inode_id,
                 name,
                 file_type: child.file_type(),
             });
@@ -349,11 +350,11 @@ impl TmpDirOps {
 
 impl FileOps for TmpDirOps {
     fn read_at(&self, _buf: &mut [u8], _offset: u64) -> FsResult<usize> {
-        Err(FsError::IsDir)
+        Err(FsError::IsDirectory)
     }
 
     fn write_at(&self, _buf: &[u8], _offset: u64) -> FsResult<usize> {
-        Err(FsError::IsDir)
+        Err(FsError::IsDirectory)
     }
 
     fn stat(&self) -> FsResult<Stat> {

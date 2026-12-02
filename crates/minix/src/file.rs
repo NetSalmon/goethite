@@ -10,7 +10,7 @@ use goethite_fs::{
     vfs::file_ops::Whence,
 };
 
-use super::{FileType, MinixFs, Mode, types::DiskInode};
+use super::{FileType, MinixFs, FileMode, types::DiskInode};
 
 /// 打开的文件：保存 inode 信息、数据块号与所属文件系统的引用。
 ///
@@ -103,9 +103,9 @@ where
     pub fn seek(&mut self, offset: i64, whence: Whence) -> IoResult<u64> {
         let size = self.size() as i64;
         let new = match whence {
-            Whence::SEEK_SET => offset,
-            Whence::SEEK_END => size + offset,
-            Whence::SEEK_CUR => self.offset as i64 + offset,
+            Whence::START => offset,
+            Whence::END => size + offset,
+            Whence::CURRENT => self.offset as i64 + offset,
             _ => return Err(IoError::Request),
         };
         self.offset = new.clamp(0, size) as usize;
@@ -175,7 +175,7 @@ where
         let grew = self.zones.len() < need_zones;
         while self.zones.len() < need_zones {
             let zone = {
-                let mut dev = self.fs.lock();
+                let mut dev = self.fs.write_lock();
                 self.fs.alloc_zone(&dev)?
             };
             let Some(zone) = zone else {
@@ -185,7 +185,7 @@ where
         }
 
         if grew {
-            let mut dev = self.fs.lock();
+            let mut dev = self.fs.write_lock();
             self.fs
                 .write_file_zones(&mut self.inode, &self.zones, &dev)?;
         }
@@ -201,7 +201,7 @@ where
             let in_zone = pos % zone_size;
             let n = (zone_size - in_zone).min(buf.len() - done);
             {
-                let mut dev = self.fs.lock();
+                let mut dev = self.fs.write_lock();
                 dev.write_bytes_at(zone as usize * zone_size + in_zone, &buf[done..done + n])?;
             }
             pos += n;
@@ -212,7 +212,7 @@ where
         let new_size = size.max(offset.saturating_add(done));
         if new_size > self.inode.size as usize {
             self.inode.size = new_size as u32;
-            let mut dev = self.fs.lock();
+            let mut dev = self.fs.write_lock();
             self.fs.write_inode(self.ino, &self.inode, &dev)?;
         }
 
@@ -232,7 +232,7 @@ where
     }
 
     /// 文件 mode（文件类型与 RWX 权限位），来自磁盘 inode。
-    pub fn mode(&self) -> Mode {
+    pub fn mode(&self) -> FileMode {
         self.inode.mode
     }
 }

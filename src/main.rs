@@ -22,20 +22,19 @@ pub mod device;
 pub mod error;
 pub mod fs;
 pub mod init;
+pub mod ipc;
 pub mod mm;
 pub mod proc;
 pub mod switch;
 pub mod syscall;
 pub mod trap;
-pub mod ipc;
 
 extern crate alloc;
 
-use alloc::collections::BTreeMap;
-use alloc::string::ToString;
-use alloc::vec;
+use alloc::{collections::BTreeMap, string::ToString, vec};
 use core::arch::naked_asm;
 
+use goethite_config::{INIT_PATHS, KERNEL_STACK_SIZE};
 use goethite_macros::{critical_section, load_symbol};
 use goethite_riscv64::{
     addr::{PhysicalAddr, VirtualAddr},
@@ -47,15 +46,9 @@ use trap::entry::__kernel_trap_entry;
 use crate::{
     boot::BOOT_STACK_SIZE,
     mm::alloc::FRAME_ALLOCATOR,
-    proc::{exec::try_execve, schedule::SCHEDULER_STACK},
+    proc::{exec::try_spawn_elf, schedule::SCHEDULER_STACK},
     switch::switch_stack,
 };
-
-/// POSIX / Linux 惯例的初始用户进程（PID 1）搜索路径。
-const INIT_PATHS: &[&str] = &["/sbin/init", "/etc/init", "/bin/init", "/init"];
-
-/// Kernel Stack Size limit 16KiB
-pub const KERNEL_STACK_SIZE: usize = 0x1000 * 16;
 
 pub static mut FDT_ADDR: VirtualAddr = VirtualAddr::new();
 
@@ -76,24 +69,24 @@ pub extern "C" fn __kernel_entry() {
 }
 
 #[unsafe(no_mangle)]
-pub fn main(ptr: *mut u32) {
+pub fn main(fdt_ptr: *mut u32) {
     critical_section! {
-        let fdt_ptr = PhysicalAddr::from(ptr as usize).as_vaddr();
+        let fdt_ptr = PhysicalAddr::from(fdt_ptr as usize).to_virtual_addr();
         unsafe { FDT_ADDR = fdt_ptr; }
 
-        let boot_stack = PhysicalAddr::from(load_symbol!(__boot_stack)).as_vaddr().into();
+        let boot_stack = PhysicalAddr::from(load_symbol!(__boot_stack)).to_virtual_addr().into();
 
         // 销毁boot栈
         FRAME_ALLOCATOR
             .force()
             .lock()
-            .add_frame(boot_stack, boot_stack + BOOT_STACK_SIZE);
+            .add_frames(boot_stack, boot_stack + BOOT_STACK_SIZE);
 
-        let memory = init::init_buddy_system().unwrap();
-        init::init_page_table(&memory).unwrap();
-        init::init_devices();
-        init::init_interrupts();
-        init::init_filesystem();
+        let memory = init::buddy_system().unwrap();
+        init::page_table(&memory).unwrap();
+        init::devices();
+        init::interrupts();
+        init::filesystem();
     }
 
     Stvec::write(__kernel_trap_entry as *const () as u64);
@@ -102,17 +95,14 @@ pub fn main(ptr: *mut u32) {
 
     let mut init_loaded = false;
     for path in INIT_PATHS {
-        if try_execve((*path).into(), vec![(*path).to_string()], BTreeMap::new()).is_ok() {
+        if try_spawn_elf((*path).into(), vec![(*path).to_string()], BTreeMap::new()).is_ok() {
             goethite_console::println!("starting init: {path}");
             init_loaded = true;
             break;
         }
     }
-    assert!(
-        init_loaded,
-        "no init binary found in {:?}",
-        INIT_PATHS
-    );
+
+    assert!(init_loaded, "no init binary found in {:?}", INIT_PATHS);
 
     // 切入调度器独立内核栈并进入调度循环（KERNEL_STACK 不再使用）
     let mut boot_saved_sp = 0usize;

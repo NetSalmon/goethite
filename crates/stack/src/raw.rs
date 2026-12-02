@@ -102,9 +102,9 @@ pub struct Header {
     /// 映像总字节数（含头部、所有表与字符串池）。
     pub total_size: u32,
     /// `StringTable` 的字节偏移。
-    pub index_offset: u32,
+    pub string_table_offset: u32,
     /// `EnvVars` 的字节偏移。
-    pub envp_offset: u32,
+    pub env_offset: u32,
     /// `AuxValues` 的字节偏移。
     pub auxv_offset: u32,
     /// `Args` 的字节偏移。
@@ -119,8 +119,8 @@ impl Header {
         Self {
             magic: GOETHITE_STACK_MAGIC,
             total_size: size_of::<Self>() as u32,
-            index_offset: size_of::<Self>() as u32,
-            envp_offset: size_of::<Self>() as u32,
+            string_table_offset: size_of::<Self>() as u32,
+            env_offset: size_of::<Self>() as u32,
             auxv_offset: size_of::<Self>() as u32,
             argv_offset: size_of::<Self>() as u32,
             pool_offset: size_of::<Self>() as u32,
@@ -271,40 +271,45 @@ impl<'a> StringPool<'a> {
 ///
 /// 调用方必须保证 `off + 4 <= bytes.len()`；此处直接切片，越界时 panic（用于已校验的区域）。
 #[inline]
-pub(crate) fn le32(bytes: &[u8], off: usize) -> u32 {
-    u32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]])
-}
-
-/// 将 `value` 以小端序写入 `bytes` 的 `off` 处。
-///
-/// 调用方必须保证 `off + 4 <= bytes.len()`。
-#[inline]
-pub(crate) fn write_le32(bytes: &mut [u8], off: usize, value: u32) {
-    bytes[off..off + 4].copy_from_slice(&value.to_le_bytes());
-}
-
-/// 从 `bytes` 的 `off` 处读取一个 `u64`（小端序）。
-///
-/// 调用方必须保证 `off + 8 <= bytes.len()`；此处直接切片，越界时 panic（用于已校验的区域）。
-#[inline]
-#[allow(dead_code)]
-pub(crate) fn le64(bytes: &[u8], off: usize) -> u64 {
-    u64::from_le_bytes([
-        bytes[off],
-        bytes[off + 1],
-        bytes[off + 2],
-        bytes[off + 3],
-        bytes[off + 4],
-        bytes[off + 5],
-        bytes[off + 6],
-        bytes[off + 7],
+pub(crate) fn read_le32(bytes: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes([
+        bytes[offset],
+        bytes[offset + 1],
+        bytes[offset + 2],
+        bytes[offset + 3],
     ])
 }
 
-/// 将 `value` 以小端序写入 `bytes` 的 `off` 处。
+/// 将 `value` 以小端序写入 `bytes` 的 `offset` 处。
 ///
-/// 调用方必须保证 `off + 8 <= bytes.len()`。
+/// 调用方必须保证 `offset + 4 <= bytes.len()`。
 #[inline]
-pub(crate) fn write_le64(bytes: &mut [u8], off: usize, value: u64) {
-    bytes[off..off + 8].copy_from_slice(&value.to_le_bytes());
+pub(crate) fn write_le32(bytes: &mut [u8], offset: usize, value: u32) {
+    bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+/// 从 `bytes` 的 `offset` 处读取一个 `u64`（小端序）。
+///
+/// 调用方必须保证 `offset + 8 <= bytes.len()`；此处直接切片，越界时 panic（用于已校验的区域）。
+#[inline]
+#[allow(dead_code)]
+pub(crate) fn read_le64(bytes: &[u8], offset: usize) -> u64 {
+    u64::from_le_bytes([
+        bytes[offset],
+        bytes[offset + 1],
+        bytes[offset + 2],
+        bytes[offset + 3],
+        bytes[offset + 4],
+        bytes[offset + 5],
+        bytes[offset + 6],
+        bytes[offset + 7],
+    ])
+}
+
+/// 将 `value` 以小端序写入 `bytes` 的 `offset` 处。
+///
+/// 调用方必须保证 `offset + 8 <= bytes.len()`。
+#[inline]
+pub(crate) fn write_le64(bytes: &mut [u8], offset: usize, value: u64) {
+    bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
 }

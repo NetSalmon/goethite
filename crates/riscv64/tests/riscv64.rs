@@ -2,16 +2,16 @@ use goethite_config::KERNEL_OFFSET;
 use goethite_riscv64::{
     InterruptGuard,
     addr::{
-        AsPhysAddr, AsVirtAddr, GetPpn, GetVpn, PhysicalAddr, PhysicalPageNumber, VirtualAddr,
-        VirtualPageNumber,
+        AsPhysicalAddr, AsVirtualAddr, PhysicalAddr, PhysicalPageNumber, Ppn, VirtualAddr,
+        VirtualPageNumber, Vpn,
     },
-    address_translation_fence, breakpoint, disable_interrupt, enable_interrupt, hart_id,
-    instruction_fence,
+    address_translation_fence, breakpoint, disable_interrupts, hart_id, instruction_fence,
     registers::{
         Registers,
         gpr::Tp,
         values::{SatpMode, SatpValue, SstatusValue},
     },
+    restore_interrupts,
     trap::{Exception, Interrupt, Trap},
     wait_for_interrupt,
 };
@@ -27,9 +27,9 @@ fn virtual_address_bit_fields() {
     assert_eq!(addr.vpn2(), 2);
     assert_eq!(addr.vpn(), 0x80001);
 
-    assert_eq!(addr.get_vpn(VirtualPageNumber::Vpn0), 1);
-    assert_eq!(addr.get_vpn(VirtualPageNumber::Vpn1), 0);
-    assert_eq!(addr.get_vpn(VirtualPageNumber::Vpn2), 2);
+    assert_eq!(addr.vpn_at(VirtualPageNumber::Vpn0), 1);
+    assert_eq!(addr.vpn_at(VirtualPageNumber::Vpn1), 0);
+    assert_eq!(addr.vpn_at(VirtualPageNumber::Vpn2), 2);
 }
 
 #[test]
@@ -41,22 +41,22 @@ fn physical_address_bit_fields() {
     assert_eq!(addr.ppn2(), 0x2); // bits 30..55
     assert_eq!(addr.ppn(), 0x80001);
 
-    assert_eq!(addr.get_ppn(PhysicalPageNumber::Ppn0), 1);
-    assert_eq!(addr.get_ppn(PhysicalPageNumber::Ppn1), 0);
-    assert_eq!(addr.get_ppn(PhysicalPageNumber::Ppn2), 0x2);
+    assert_eq!(addr.ppn_at(PhysicalPageNumber::Ppn0), 1);
+    assert_eq!(addr.ppn_at(PhysicalPageNumber::Ppn1), 0);
+    assert_eq!(addr.ppn_at(PhysicalPageNumber::Ppn2), 0x2);
 }
 
 #[test]
 fn physical_virtual_conversions_use_kernel_offset() {
     let paddr = PhysicalAddr::from(0x8000_0000usize);
-    let vaddr: VirtualAddr = paddr.clone().as_vaddr();
+    let vaddr: VirtualAddr = paddr.clone().to_virtual_addr();
     assert_eq!(*vaddr, KERNEL_OFFSET + 0x8000_0000);
-    assert_eq!(*vaddr.as_paddr(), 0x8000_0000);
+    assert_eq!(*vaddr.to_physical_addr(), 0x8000_0000);
 
     let vaddr = VirtualAddr::from(KERNEL_OFFSET + 0x1000);
     let paddr: PhysicalAddr = vaddr.clone().into();
     assert_eq!(*paddr, 0x1000);
-    assert_eq!(*vaddr.as_paddr(), 0x1000);
+    assert_eq!(*vaddr.to_physical_addr(), 0x1000);
 
     let as_u64: u64 = PhysicalAddr::from(0x5000usize).into();
     assert_eq!(as_u64, 0x5000);
@@ -80,20 +80,20 @@ fn address_pointer_arithmetic() {
 }
 
 #[test]
-fn as_paddr_and_as_vaddr_for_references() {
+fn as_physical_addr_and_as_virtual_addr_for_references() {
     let value = 0xdead_beefu32;
     let stack_address = &value as *const u32 as usize;
     let reference = &value;
-    let address = AsPhysAddr::as_paddr(&reference);
+    let address = AsPhysicalAddr::as_physical_addr(&reference);
     assert_eq!(*address, stack_address);
-    let address = AsVirtAddr::as_vaddr(&reference);
+    let address = AsVirtualAddr::as_virtual_addr(&reference);
     assert_eq!(*address, stack_address);
 
     let mut value = 0u32;
     let mutable_reference = &mut value;
-    let address = AsPhysAddr::as_paddr(&mutable_reference);
+    let address = AsPhysicalAddr::as_physical_addr(&mutable_reference);
     assert_eq!(*address, mutable_reference as *mut u32 as usize);
-    let address = AsVirtAddr::as_vaddr(&mutable_reference);
+    let address = AsVirtualAddr::as_virtual_addr(&mutable_reference);
     assert_eq!(*address, mutable_reference as *mut u32 as usize);
 }
 
@@ -111,7 +111,7 @@ fn trap_parses_exceptions() {
     ));
     assert!(matches!(
         Trap::from(9i64),
-        Trap::Exception(Exception::S_MODE_ECALL)
+        Trap::Exception(Exception::SUPERVISOR_ECALL)
     ));
     assert!(matches!(
         Trap::from(15i64),
@@ -124,11 +124,11 @@ fn trap_parses_interrupts() {
     let mask = i64::MIN; // bit 63
     assert!(matches!(
         Trap::from(mask),
-        Trap::Interrupt(Interrupt::U_MODE_SOFTWARE)
+        Trap::Interrupt(Interrupt::USER_SOFTWARE)
     ));
     assert!(matches!(
         Trap::from(mask | 1),
-        Trap::Interrupt(Interrupt::S_MODE_SOFTWARE)
+        Trap::Interrupt(Interrupt::SUPERVISOR_SOFTWARE)
     ));
     assert!(matches!(
         Trap::from(mask | 5),
@@ -144,7 +144,7 @@ fn trap_parses_interrupts() {
 fn trap_roundtrips_through_i64() {
     let cases = [
         Trap::Exception(Exception::BREAKPOINT),
-        Trap::Exception(Exception::U_MODE_ECALL),
+        Trap::Exception(Exception::USER_ECALL),
         Trap::Interrupt(Interrupt::SUPERVISOR_TIMER),
         Trap::Interrupt(Interrupt::MACHINE_EXTERNAL),
     ];
@@ -153,7 +153,7 @@ fn trap_roundtrips_through_i64() {
         assert_eq!(i64::from(Trap::from(value)), value);
     }
 
-    assert_eq!(Exception::S_MODE_ECALL.0, 9);
+    assert_eq!(Exception::SUPERVISOR_ECALL.0, 9);
     assert_eq!(Interrupt::SUPERVISOR_EXTERNAL.0, i64::MIN | 9);
     assert_eq!(i64::from(Exception::STORE_PAGE_FAULT), 15);
 
@@ -213,9 +213,9 @@ fn host_register_primitives() {
     assert_eq!(Tp::read(), 0, "host stub ignores writes");
     assert_eq!(hart_id(), 0);
 
-    assert!(!disable_interrupt());
-    enable_interrupt(true);
-    enable_interrupt(false);
+    assert!(!disable_interrupts());
+    restore_interrupts(true);
+    restore_interrupts(false);
     drop(InterruptGuard::new());
 
     wait_for_interrupt();

@@ -18,7 +18,7 @@ fn lazy_init() -> usize {
 }
 
 test_suite! {
-    fn once_lock_initialises_once() {
+    fn once_lock_initializes_once() {
         assert_eq!(ONCE.get(), None);
         assert_eq!(*ONCE.get_or_init(|| 42), 42);
         assert_eq!(ONCE.get(), Some(&42));

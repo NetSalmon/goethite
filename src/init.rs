@@ -2,25 +2,29 @@ use alloc::{sync::Arc, vec::Vec};
 use core::{cmp::max, ops::Range};
 
 use goethite_config::PAGE_SIZE;
+use goethite_console::{eprintln, println};
 use goethite_macros::load_symbol;
 use goethite_riscv64::addr::PhysicalAddr;
-use goethite_console::{eprintln, println};
 
 use crate::{
     FDT_ADDR,
     device::{
-        desc::DEVICE_DESC_MANAGER, driver, ns16550a::Ns16550aDriver, plic, ramfb::RamfbDriver,
-        virtio_blk::VirtioBlkDriver, virtio_net::VirtioNetDriver, virtio_rng::VirtioRngDriver,
+        desc::DEVICE_DESCRIPTOR_MANAGER, driver, ns16550a::Ns16550aDriver, plic,
+        ramfb::RamfbDriver, virtio_blk::VirtioBlockDriver, virtio_net::VirtioNetDriver,
+        virtio_rng::VirtioRngDriver,
     },
     error::{KernelError, KernelResult},
-    mm::{address_space::ADDRESS_SPACE_MANAGER, alloc::FRAME_ALLOCATOR, page_table::PageTableEntryFlags},
+    mm::{
+        address_space::ADDRESS_SPACE_MANAGER, alloc::FRAME_ALLOCATOR,
+        page_table::PageTableEntryFlags,
+    },
 };
 
 /// 探测设备树中的全部设备：注册内置驱动、匹配、probe 并登记进设备管理器，
 /// 同时注册内置虚拟内存 / 标准 I/O 设备（`null`、`zero`、`stdin`、`stdout`、`stderr`）。
 ///
 /// 返回成功登记的设备数。需在 [`init_page_table`] 完成设备 MMIO 映射之后调用。
-pub fn init_devices() -> usize {
+pub fn devices() -> usize {
     register_builtin_drivers();
     let probed = driver::probe_all();
     let virtual_devs = crate::device::mem::init();
@@ -30,10 +34,10 @@ pub fn init_devices() -> usize {
 /// 注册内核内置的块 / 字符设备驱动。
 ///
 /// 各驱动在 [`driver::register`] 时申请主设备号（UART 用预设 TTY、块设备用
-/// 预设 BLOCK、网卡用预设 NET、熵源用预设 MISC、帧缓冲用预设 FB）。
+/// 预设 BLOCK、网卡用预设 NET、熵源用预设 MISC、帧缓冲用预设 FRAMEBUFFER）。
 fn register_builtin_drivers() {
     let _ = driver::register(Arc::new(Ns16550aDriver));
-    let _ = driver::register(Arc::new(VirtioBlkDriver));
+    let _ = driver::register(Arc::new(VirtioBlockDriver));
     let _ = driver::register(Arc::new(VirtioNetDriver));
     let _ = driver::register(Arc::new(VirtioRngDriver));
     let _ = driver::register(Arc::new(RamfbDriver));
@@ -41,10 +45,10 @@ fn register_builtin_drivers() {
 
 /// 初始化中断控制器（PLIC）。
 ///
-/// 需在 [`init_devices`] 之后调用：此时设备树已解析、控制器的 MMIO 窗口已由
-/// [`init_page_table`] 映射。未探测到 PLIC 时只记录错误、不 panic——与
-/// [`init_filesystem`] 一致，内核仍可在没有外部中断的情况下运行。
-pub fn init_interrupts() {
+/// 需在 [`devices`] 之后调用：此时设备树已解析、控制器的 MMIO 窗口已由
+/// [`page_table`] 映射。未探测到 PLIC 时只记录错误、不 panic——与
+/// [`filesystem`] 一致，内核仍可在没有外部中断的情况下运行。
+pub fn interrupts() {
     match plic::init() {
         Ok(info) => println!(
             "plic: {} interrupt sources at {:#x}, supervisor context {}",
@@ -56,9 +60,9 @@ pub fn init_interrupts() {
 
 /// 挂载根文件系统（MINIX v1）与设备文件系统（`/dev`）。
 ///
-/// 需在 [`init_devices`] 之后调用。没有可挂载的块设备时只记录错误、不 panic，
+/// 需在 [`devices`] 之后调用。没有可挂载的块设备时只记录错误、不 panic，
 /// 内核仍可继续运行（只是没有根文件系统）。
-pub fn init_filesystem() {
+pub fn filesystem() {
     match crate::fs::init() {
         Ok(()) => {
             println!("mounted minix v1 root filesystem");
@@ -87,31 +91,39 @@ pub fn init_filesystem() {
 /// 线性映射到高半区（`虚拟地址 = 物理地址 + KERNEL_OFFSET`）。这样伙伴系统 /
 /// SLUB 返回的高半区虚拟地址在页表切换后依然可解引用；内核镜像本身也落在该
 /// 线性映射内，无需单独映射。
-pub fn init_page_table(memory_ranges: &[Range<usize>]) -> KernelResult<()> {
+pub fn page_table(memory_ranges: &[Range<usize>]) -> KernelResult<()> {
     let flag = PageTableEntryFlags::builder()
         .set_readable(true)
         .set_writable(true)
         .set_executable(true)
-        .set_validate(true)
+        .set_valid(true)
         .build();
 
     for range in memory_ranges {
-        let start = goethite_config::align(range.start, PAGE_SIZE);
+        let start = goethite_config::align_up(range.start, PAGE_SIZE);
         for pa in (start..range.end).step_by(PAGE_SIZE) {
             let pa = PhysicalAddr::from(pa);
-            let va = pa.as_vaddr();
+            let va = pa.to_virtual_addr();
 
-            ADDRESS_SPACE_MANAGER.force().write().kernel_mut().map(va, pa, flag)?;
+            ADDRESS_SPACE_MANAGER
+                .force()
+                .write()
+                .kernel_mut()
+                .map(va, pa, flag)?;
         }
     }
 
-    for node in &DEVICE_DESC_MANAGER.read().all {
+    for node in &DEVICE_DESCRIPTOR_MANAGER.read().all {
         for reg in &node.resources {
             for i in (reg.start..reg.end()).step_by(PAGE_SIZE) {
                 let pa = PhysicalAddr::from(i);
-                let va = pa.as_vaddr();
+                let va = pa.to_virtual_addr();
 
-                ADDRESS_SPACE_MANAGER.force().write().kernel_mut().map(va, pa, flag)?;
+                ADDRESS_SPACE_MANAGER
+                    .force()
+                    .write()
+                    .kernel_mut()
+                    .map(va, pa, flag)?;
             }
         }
     }
@@ -126,26 +138,26 @@ pub fn init_page_table(memory_ranges: &[Range<usize>]) -> KernelResult<()> {
 /// [`FRAME_ALLOCATOR`] 管理。
 ///
 /// 返回设备树中声明的**全部物理内存区间**（含内核镜像与 FDT 所在部分），供
-/// [`init_page_table`] 建立线性映射。
-pub fn init_buddy_system() -> KernelResult<Vec<Range<usize>>> {
+/// [`page_table`] 建立线性映射。
+pub fn buddy_system() -> KernelResult<Vec<Range<usize>>> {
     let ptr = unsafe { FDT_ADDR }.as_ptr();
 
-    let root = unsafe { fdt::Fdt::from_ptr(ptr) }.map_err(KernelError::FdtError)?;
+    let root = unsafe { fdt::Fdt::from_ptr(ptr) }.map_err(KernelError::Fdt)?;
 
     let memory = root
         .find_node("/memory")
-        .ok_or(KernelError::MemoryNodeNotExist)?;
+        .ok_or(KernelError::MissingMemoryNode)?;
 
-    let reg = memory.reg().ok_or(KernelError::MemoryRegNotExist)?;
+    let reg = memory.reg().ok_or(KernelError::MissingMemoryReg)?;
 
     let kernel_end = load_symbol!(_end);
 
     // 内核及启动页表占用的物理结束地址
-    // 从 _kernel_high_end 通过 as_paddr 转换，
+    // 从 _kernel_high_end 通过 to_physical_addr 转换，
     // 既避免直接引用低地址符号 _end 导致的 PCREL 重定位溢出，又消除硬编码魔数
-    let kernel_phys_end = goethite_config::align(kernel_end, PAGE_SIZE) + PAGE_SIZE;
+    let kernel_phys_end = goethite_config::align_up(kernel_end, PAGE_SIZE) + PAGE_SIZE;
 
-    let fdt_paddr = *unsafe { FDT_ADDR }.as_paddr();
+    let fdt_paddr = *unsafe { FDT_ADDR }.to_physical_addr();
 
     let mut ranges = Vec::new();
 

@@ -12,7 +12,7 @@ pub(crate) mod queue;
 use alloc::vec::Vec;
 use core::sync::atomic::{Ordering, fence};
 
-use goethite_config::{RING_SIZE, VIRTIO_VERSION_LEGACY};
+use goethite_config::{VIRTIO_RING_SIZE, VIRTIO_VERSION_LEGACY};
 use goethite_macros::{bits, numeric};
 use goethite_sync::{SpinLock, spin::SpinLockGuard};
 
@@ -47,7 +47,7 @@ numeric! {
         TRANSPORT = 9,
         MAC80211_WLAN = 10,
         RPROC_SERIAL = 11,
-        VIRTIO_CAIF = 12,
+        CAIF = 12,
     }
 }
 
@@ -167,7 +167,7 @@ pub trait VirtioDevice: Sized {
         let configs: Vec<QueueConfig> = (0..queue_count)
             .map(|index| QueueConfig {
                 index,
-                size: RING_SIZE as u32,
+                size: VIRTIO_RING_SIZE as u32,
             })
             .collect();
 
@@ -214,8 +214,8 @@ pub trait VirtioDevice: Sized {
             .and_then(|queues| queues.first_mut())
             .ok_or(DeviceError::NotReady)?;
 
-        configure(queue.as_mut());
-        let last_used = queue.post_avail(0);
+        configure(queue.queue_mut());
+        let last_used = queue.post_available(0);
         self.notify();
         queue.wait_used(last_used)
     }

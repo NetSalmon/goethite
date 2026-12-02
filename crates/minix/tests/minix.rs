@@ -84,18 +84,18 @@ fn build_image(magic: MinixFsMagic, name_len: usize) -> Vec<u8> {
     let entry_size = 2 + name_len;
     let mut image = vec![0u8; IMAGE_SIZE];
 
-    let superblock = DiskSuperBlock {
-        ninodes: 16,
-        nzones: ZONES as u16,
-        imap_blocks: 1,
-        zmap_blocks: 1,
+    let super_block = DiskSuperBlock {
+        inode_count: 16,
+        zone_count: ZONES as u16,
+        inode_bitmap_blocks: 1,
+        zone_bitmap_blocks: 1,
         first_data_zone: 5,
         log_zone_size: 0,
         max_size: 0x100_0000,
         magic,
         state: 0,
     };
-    write_bytes(&mut image, SUPERBLOCK_OFFSET, &superblock);
+    write_bytes(&mut image, SUPERBLOCK_OFFSET, &super_block);
 
     // inode 位图：bit 0 保留，bit 1 / bit 2 分别对应 inode 1 / 2。
     image[IMAP_OFFSET] = 0b0000_0110;
@@ -106,10 +106,10 @@ fn build_image(magic: MinixFsMagic, name_len: usize) -> Vec<u8> {
         mode: ((0o4u16) << 12 | 0o755).into(),
         uid: 0,
         size: (3 * entry_size) as u32,
-        mtime: 0,
+        modified_time: 0,
         gid: 0,
-        nlinks: 2,
-        zone: [ROOT_DIR_ZONE as u16, 0, 0, 0, 0, 0, 0, 0, 0],
+        link_count: 2,
+        zones: [ROOT_DIR_ZONE as u16, 0, 0, 0, 0, 0, 0, 0, 0],
     };
     write_inode(&mut image, 1, &root);
 
@@ -117,10 +117,10 @@ fn build_image(magic: MinixFsMagic, name_len: usize) -> Vec<u8> {
         mode: ((0o10u16) << 12 | 0o644).into(),
         uid: 0,
         size: HELLO_DATA.len() as u32,
-        mtime: 0,
+        modified_time: 0,
         gid: 0,
-        nlinks: 1,
-        zone: [HELLO_ZONE as u16, 0, 0, 0, 0, 0, 0, 0, 0],
+        link_count: 1,
+        zones: [HELLO_ZONE as u16, 0, 0, 0, 0, 0, 0, 0, 0],
     };
     write_inode(&mut image, 2, &hello);
 
@@ -186,16 +186,16 @@ fn opens_and_reads_files() {
     // 读到末尾后继续读返回 0。
     assert_eq!(file.read(&mut buffer).unwrap(), 0);
 
-    assert_eq!(file.seek(7, Whence::SEEK_SET).unwrap(), 7);
+    assert_eq!(file.seek(7, Whence::START).unwrap(), 7);
     let mut part = [0u8; 16];
     let n = file.read(&mut part).unwrap();
     assert_eq!(&part[..n], b"minix\n");
 
-    assert_eq!(file.seek(-6, Whence::SEEK_END).unwrap(), 7);
+    assert_eq!(file.seek(-6, Whence::END).unwrap(), 7);
     assert_eq!(file.offset(), 7);
     // seek 超过末尾会被钳制。
     assert_eq!(
-        file.seek(1000, Whence::SEEK_SET).unwrap(),
+        file.seek(1000, Whence::START).unwrap(),
         HELLO_DATA.len() as u64
     );
 
@@ -248,7 +248,7 @@ fn writes_extend_files_and_allocate_zones() {
     assert_eq!(file.size(), 16);
     assert_eq!(file.offset(), 0, "write_at 不改变读写位置");
 
-    file.seek(0, Whence::SEEK_SET).unwrap();
+    file.seek(0, Whence::START).unwrap();
     let mut contents = [0u8; 32];
     let n = file.read(&mut contents).unwrap();
     assert_eq!(&contents[..n], b"hello, minix\nxyz");
@@ -273,7 +273,7 @@ fn creates_files_and_extends_directory() {
     assert_eq!(file.ino(), ino);
     assert_eq!(file.size(), 0);
     assert_eq!(file.write(b"abc").unwrap(), 3);
-    file.seek(0, Whence::SEEK_SET).unwrap();
+    file.seek(0, Whence::START).unwrap();
     let mut buffer = [0u8; 8];
     let n = file.read(&mut buffer).unwrap();
     assert_eq!(&buffer[..n], b"abc");
@@ -299,7 +299,7 @@ fn unlink_removes_file_and_frees_inode() {
 
     let device = device.read();
     let inode = fs.read_inode(2, &device).unwrap();
-    assert_eq!(inode.nlinks, 0);
+    assert_eq!(inode.link_count, 0);
     assert_eq!(inode.size, 0);
 }
 

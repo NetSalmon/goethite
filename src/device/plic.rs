@@ -48,13 +48,13 @@
 use alloc::collections::BTreeMap;
 use core::sync::atomic::{Ordering, fence};
 
-use goethite_config::MAX_CPU;
+use goethite_config::MAX_CPUS;
 use goethite_macros::{lazy, numeric};
 use goethite_riscv64::{hart_id, registers::csr::Sie};
 
 use crate::device::{
     DeviceInfo, Resource,
-    desc::{DEVICE_DESC_MANAGER, DeviceDesc},
+    desc::{DEVICE_DESCRIPTOR_MANAGER, DeviceDescriptor},
 };
 
 /// 中断源优先级寄存器区的基址（相对 MMIO 窗口）。
@@ -80,9 +80,9 @@ const THRESHOLD_OFFSET: usize = 0x0;
 const CLAIM_OFFSET: usize = 0x4;
 
 /// 位图 / 优先级寄存器的字宽（字节）。
-const WORD: usize = 4;
+const WORD_BYTES: usize = 4;
 /// 一个位图字覆盖的位数。
-const WORD_BITS: u32 = (WORD * 8) as u32;
+const WORD_BITS: u32 = (WORD_BYTES * 8) as u32;
 
 /// 内核支持的中断源数量上限：每个 context 的中断使能位图为 `0x80` 字节
 /// （1024 位），即 PLIC 规范允许的最大中断源数量。
@@ -142,7 +142,7 @@ pub struct Plic {
     /// 中断源数量（`riscv,ndev`）。
     sources: u32,
     /// 各 hart 的 S 模式 context 编号；`None` 表示该 hart 没有 S 模式中断线。
-    supervisor_contexts: [Option<usize>; MAX_CPU],
+    supervisor_contexts: [Option<usize>; MAX_CPUS],
 }
 
 /// PLIC 设备树 `compatible` 串（从最具体到最通用）。
@@ -153,9 +153,9 @@ impl Plic {
     /// `interrupts-extended` 中的 S 模式 context。
     ///
     /// 节点缺少 `reg` 时返回 `None`。
-    pub fn new(desc: &DeviceDesc) -> Option<Self> {
+    pub fn from_descriptor(desc: &DeviceDescriptor) -> Option<Self> {
         Some(Self {
-            device: DeviceInfo::from_desc(desc)?,
+            device: DeviceInfo::from_descriptor(desc)?,
             sources: parse_sources(desc),
             supervisor_contexts: parse_supervisor_contexts(desc),
         })
@@ -163,7 +163,7 @@ impl Plic {
 
     /// 从设备描述管理器探测 PLIC 控制器。
     pub fn probe() -> Option<Self> {
-        let descs = DEVICE_DESC_MANAGER.read();
+        let descs = DEVICE_DESCRIPTOR_MANAGER.read();
         descs
             .all
             .iter()
@@ -172,7 +172,7 @@ impl Plic {
                     .iter()
                     .any(|compatible| COMPATIBLES.contains(&compatible.as_str()))
             })
-            .and_then(|desc| Self::new(desc))
+            .and_then(|desc| Self::from_descriptor(desc))
     }
 
     /// 中断源数量。
@@ -242,7 +242,7 @@ impl Context {
     fn enable_bit(&self, source: u32) -> (usize, u32) {
         let word = (source / WORD_BITS) as usize;
         (
-            ENABLE_BASE + ENABLE_STRIDE * self.index + WORD * word,
+            ENABLE_BASE + ENABLE_STRIDE * self.index + WORD_BYTES * word,
             1 << (source % WORD_BITS),
         )
     }
@@ -309,7 +309,7 @@ impl Context {
     /// 屏蔽该 context 上的全部中断源（清除固件遗留的使能状态）。
     pub fn disable_all(&self) {
         for word in 0..self.sources.div_ceil(WORD_BITS) as usize {
-            let offset = ENABLE_BASE + ENABLE_STRIDE * self.index + WORD * word;
+            let offset = ENABLE_BASE + ENABLE_STRIDE * self.index + WORD_BYTES * word;
             self.mmio.write::<u32>(offset, 0);
         }
     }
@@ -332,7 +332,7 @@ impl Context {
         if self.priority_offset(source).is_err() {
             return false;
         }
-        let offset = PENDING_BASE + WORD * (source / WORD_BITS) as usize;
+        let offset = PENDING_BASE + WORD_BYTES * (source / WORD_BITS) as usize;
         self.mmio.read::<u32>(offset) & (1 << (source % WORD_BITS)) != 0
     }
 
@@ -370,10 +370,10 @@ static HANDLERS: BTreeMap<u32, IrqHandler> = BTreeMap::new();
 pub static PLIC: Option<Plic> = Plic::probe();
 
 /// 解析 `riscv,ndev`（大端 u32）；属性缺失或为 0 时按规范上限处理。
-fn parse_sources(desc: &DeviceDesc) -> u32 {
-    desc.props
+fn parse_sources(desc: &DeviceDescriptor) -> u32 {
+    desc.properties
         .get("riscv,ndev")
-        .and_then(|raw| be_cells(raw).next())
+        .and_then(|raw| big_endian_cells(raw).next())
         .filter(|&ndev| ndev > 0)
         .unwrap_or(MAX_SOURCES)
         .min(MAX_SOURCES)
@@ -385,10 +385,10 @@ fn parse_sources(desc: &DeviceDesc) -> u32 {
 /// 对应一个 PLIC context，其下标即 context 编号**。设备树按 hart 顺序列出各
 /// hart 的中断线，故第 n 个 S 模式中断线属于第 n 个 hart。属性缺失时按 SiFive
 /// 约定回退为 `context = hart * 2 + 1`（每个 hart 依次是 M、S 模式）。
-fn parse_supervisor_contexts(desc: &DeviceDesc) -> [Option<usize>; MAX_CPU] {
-    let mut contexts = [None; MAX_CPU];
+fn parse_supervisor_contexts(desc: &DeviceDescriptor) -> [Option<usize>; MAX_CPUS] {
+    let mut contexts = [None; MAX_CPUS];
 
-    let Some(raw) = desc.props.get("interrupts-extended") else {
+    let Some(raw) = desc.properties.get("interrupts-extended") else {
         for (hart, context) in contexts.iter_mut().enumerate() {
             *context = Some(hart * 2 + 1);
         }
@@ -396,7 +396,7 @@ fn parse_supervisor_contexts(desc: &DeviceDesc) -> [Option<usize>; MAX_CPU] {
     };
 
     let mut hart = 0;
-    for (cell, value) in be_cells(raw).enumerate() {
+    for (cell, value) in big_endian_cells(raw).enumerate() {
         // 偶数单元是控制器 phandle，奇数单元才是中断号。
         if cell % 2 == 0 {
             continue;
@@ -413,7 +413,7 @@ fn parse_supervisor_contexts(desc: &DeviceDesc) -> [Option<usize>; MAX_CPU] {
 }
 
 /// 把 FDT 原始属性值按大端 32 位单元解码（尾部不足 4 字节的部分被忽略）。
-fn be_cells(raw: &[u8]) -> impl Iterator<Item = u32> + '_ {
+fn big_endian_cells(raw: &[u8]) -> impl Iterator<Item = u32> + '_ {
     raw.as_chunks::<4>()
         .0
         .iter()

@@ -42,6 +42,11 @@ pub trait BlockDevice: Send + Sync {
     /// 把 `buf` 的数据写入第 `sector` 个扇区，返回实际写入的扇区数。
     fn write_at(&self, sector: usize, buf: &[u8]) -> IoResult<usize>;
 
+    /// 块设备的设备号（`dev_t`）；无实际设备号（如内存模拟设备）时返回 `None`。
+    fn device_id(&self) -> Option<u64> {
+        None
+    }
+
     /// 按字节偏移 `offset` 读取 `buf.len()` 字节。
     ///
     /// 落在扇区边界内的部分通过临时扇区缓冲读取后截取，因此支持任意字节
@@ -94,8 +99,8 @@ pub trait BlockDevice: Send + Sync {
 
 numeric! {
     pub enum Whence : i32 {
-        SEEK_SET = 0,
-        SEEK_CUR = 1,
-        SEEK_END = 2,
+        START = 0,
+        CURRENT = 1,
+        END = 2,
     }
 }

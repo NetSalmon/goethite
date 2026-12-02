@@ -12,7 +12,7 @@
 //! 两类接口：
 //!
 //! - 分配器风格：找空闲位并占用（[`alloc`](Bitmap::alloc)、
-//!   [`alloc_specific`](Bitmap::alloc_specific)、[`free`](Bitmap::free) 等）；
+//!   [`alloc_at`](Bitmap::alloc_at)、[`free`](Bitmap::free) 等）；
 //! - 原始按位操作：直接读写某一位（[`set`](Bitmap::set)、
 //!   [`clear`](Bitmap::clear)、[`get`](Bitmap::get) 等）。
 //!
@@ -20,15 +20,15 @@
 //!
 //! 泛型参数 `WORDS` 是内部机器字数，`new()` 时可用位数即为
 //! `WORDS * usize::BITS`；需要精确位数可用 [`words_for`] 计算字数，
-//! 再配合 [`new_with_capacity`](Bitmap::new_with_capacity)：
+//! 再配合 [`with_bits`](Bitmap::with_bits)：
 //!
 //! ```
 //! use goethite_bitmap::{words_for, Bitmap};
 //!
-//! let mut bm = Bitmap::<{ words_for(1024) }>::new_with_capacity(1024);
+//! let mut bm = Bitmap::<{ words_for(1024) }>::with_bits(1024);
 //! let idx = bm.alloc().unwrap();          // 找到第一个空闲位并占用
 //! assert!(bm.is_allocated(idx));
-//! bm.alloc_specific(42).unwrap();         // 把指定下标设为非空闲
+//! bm.alloc_at(42).unwrap();         // 把指定下标设为非空闲
 //! bm.free(idx).unwrap();                  // 释放
 //! ```
 //!
@@ -191,7 +191,7 @@ fn free_range_in(words: &mut [usize], bits: usize, range: Range<usize>) -> Resul
 /// 固定 `WORDS` 个机器字的自有位图。
 ///
 /// 可用位数由 [`bits`](Self::bits) 给出：`[new](Self::new)` 为
-/// `WORDS * usize::BITS`，`[new_with_capacity](Self::new_with_capacity)`
+/// `WORDS * usize::BITS`，`[with_bits](Self::with_bits)`
 /// 为给定值；最后一字超出可用位数的保留位不会通过任何接口被分配或返回。
 /// `used()` 为 O(1)（内部维护计数器）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -223,7 +223,7 @@ impl<const WORDS: usize> Bitmap<WORDS> {
     /// 创建位图，只使用前 `bits` 位（超出部分为保留位）。
     ///
     /// `bits` 必须不超过 [`CAPACITY`](Self::CAPACITY)，否则 panic。
-    pub const fn new_with_capacity(bits: usize) -> Self {
+    pub const fn with_bits(bits: usize) -> Self {
         assert!(bits <= WORDS * WORD_BITS);
         Self {
             words: [0; WORDS],
@@ -340,7 +340,7 @@ impl<const WORDS: usize> Bitmap<WORDS> {
     ///
     /// 越界返回 [`BitmapError::OutOfRange`]；该位已占用返回
     /// [`BitmapError::AlreadySet`]。幂等置位请用 [`set`](Self::set)。
-    pub fn alloc_specific(&mut self, index: usize) -> Result<(), BitmapError> {
+    pub fn alloc_at(&mut self, index: usize) -> Result<(), BitmapError> {
         if !self.contains(index) {
             return Err(BitmapError::OutOfRange);
         }
@@ -470,7 +470,7 @@ impl<const WORDS: usize> TryFrom<&[usize]> for Bitmap<WORDS> {
     type Error = BitmapError;
 
     /// 从字切片拷贝转换；长度不超过 `WORDS`，超出时只使用前
-    /// `len * usize::BITS` 位（类似 [`new_with_capacity`](Bitmap::new_with_capacity)）。
+    /// `len * usize::BITS` 位（类似 [`with_bits`](Bitmap::with_bits)）。
     fn try_from(words: &[usize]) -> Result<Self, Self::Error> {
         if words.len() > WORDS {
             return Err(BitmapError::LengthMismatch);
@@ -599,7 +599,7 @@ impl<'a> BitmapView<'a> {
     /// 借用一段可变内存，只使用前 `bits` 位（超出部分为保留位）。
     ///
     /// `bits` 必须不超过 `words.len() * usize::BITS`，否则 panic。
-    pub fn new_with_capacity(words: &'a mut [usize], bits: usize) -> Self {
+    pub fn with_bits(words: &'a mut [usize], bits: usize) -> Self {
         assert!(bits <= words.len() * WORD_BITS);
         Self { words, bits }
     }
@@ -625,7 +625,7 @@ impl<'a> BitmapView<'a> {
     ///
     /// 同 [`from_raw`](Self::from_raw)；`bits` 必须不超过
     /// `words * usize::BITS`，否则 panic。
-    pub unsafe fn from_raw_with_capacity(ptr: *mut usize, words: usize, bits: usize) -> Self {
+    pub unsafe fn from_raw_with_bits(ptr: *mut usize, words: usize, bits: usize) -> Self {
         assert!(bits <= words * WORD_BITS);
         // SAFETY: 由调用方保证指针有效、对齐且未别名。
         let words = unsafe { core::slice::from_raw_parts_mut(ptr, words) };
@@ -724,7 +724,7 @@ impl<'a> BitmapView<'a> {
 
     /// 占用指定下标的位；越界返回 [`BitmapError::OutOfRange`]，该位已占用
     /// 返回 [`BitmapError::AlreadySet`]。
-    pub fn alloc_specific(&mut self, index: usize) -> Result<(), BitmapError> {
+    pub fn alloc_at(&mut self, index: usize) -> Result<(), BitmapError> {
         if !self.contains(index) {
             return Err(BitmapError::OutOfRange);
         }

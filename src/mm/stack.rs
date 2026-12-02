@@ -9,8 +9,9 @@
 
 use core::sync::atomic::{Ordering, compiler_fence};
 
+use goethite_config::KERNEL_STACK_SIZE;
+
 use crate::{
-    KERNEL_STACK_SIZE,
     mm::object::{AllocError, Init, RefHandle},
     switch::{self, SWITCH_FRAME_SIZE},
 };
@@ -54,11 +55,11 @@ impl Stack {
     }
 
     /// 栈顶（高地址、开区间端点）。空栈的 `sp` 从这里开始向下增长。
-    pub fn stack_top(&self) -> *const () {
+    pub fn top(&self) -> *const () {
         raw_top(&self.handle)
     }
 
-    pub fn stack_bottom(&self) -> *const () {
+    pub fn bottom(&self) -> *const () {
         raw_bottom(&self.handle)
     }
 
@@ -71,7 +72,7 @@ impl Stack {
     /// `entry` 运行在本栈上，且不能依赖调用者的栈帧。它应当再切回另一块栈；
     /// 若直接返回，内核会 panic。
     pub fn set_entry(&mut self, entry: extern "C" fn()) {
-        let top = self.stack_top() as *mut u8;
+        let top = self.top() as *mut u8;
         self.sp = unsafe { switch::write_entry_frame(top, entry as usize) as usize };
     }
 
@@ -117,8 +118,8 @@ impl Stack {
     }
 
     fn assert_frame(&self) {
-        let bottom = self.stack_bottom() as usize;
-        let top = self.stack_top() as usize;
+        let bottom = self.bottom() as usize;
+        let top = self.top() as usize;
         let sp = self.sp;
         assert!(
             sp % 16 == 0
@@ -131,8 +132,8 @@ impl Stack {
     }
 
     fn assert_can_switch(&self) {
-        let bottom = self.stack_bottom() as usize;
-        let top = self.stack_top() as usize;
+        let bottom = self.bottom() as usize;
+        let top = self.top() as usize;
         let sp = switch::current_sp();
         assert!(
             sp % 16 == 0 && sp >= bottom.saturating_add(SWITCH_HEADROOM) && sp <= top,

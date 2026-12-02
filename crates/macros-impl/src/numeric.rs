@@ -111,7 +111,7 @@ impl Input {
         });
         let predicates = entries.iter().filter_map(|entry| match entry {
             Entry::Range { name, from, to } => {
-                let is_name = format_ident!("is_{}", name.to_string().to_lowercase());
+                let is_name = format_ident!("is_{}", crate::case::to_snake(name));
                 Some(quote! {
                     #[inline]
                     #[allow(unused_comparisons)]

@@ -26,7 +26,7 @@ pub static mut environ: *mut *mut c_char = ptr::null_mut();
 
 /// 内部维护的 `environ` 容量与长度（不含末尾 `NULL`）。
 static mut ENV_LEN: usize = 0;
-static mut ENV_CAP: usize = 0;
+static mut ENV_CAPACITY: usize = 0;
 
 /// 辅助：检查 `entry` 是否匹配 `name` 键（即 `entry` 以 `name=` 开头），匹配则返回 `=` 后的指针。
 unsafe fn match_entry(entry: *mut c_char, name: &[u8]) -> Option<*mut c_char> {
@@ -48,7 +48,7 @@ unsafe fn match_entry(entry: *mut c_char, name: &[u8]) -> Option<*mut c_char> {
 }
 
 /// 分配并填充 `"key=val\0"` 字符串。
-unsafe fn alloc_kv_cstr(key: &[u8], val: &[u8]) -> *mut c_char {
+unsafe fn alloc_key_value_cstr(key: &[u8], val: &[u8]) -> *mut c_char {
     let total = key.len() + 1 + val.len() + 1;
     let buf = unsafe { malloc(total) as *mut u8 };
     if buf.is_null() {
@@ -64,12 +64,12 @@ unsafe fn alloc_kv_cstr(key: &[u8], val: &[u8]) -> *mut c_char {
 }
 
 /// 确保 `environ` 数组至少能容纳 `needed` 条有效项（外加末尾 `NULL`）。
-unsafe fn ensure_cap(needed: usize) -> bool {
+unsafe fn ensure_capacity(needed: usize) -> bool {
     unsafe {
-        if needed <= ENV_CAP && !environ.is_null() {
+        if needed <= ENV_CAPACITY && !environ.is_null() {
             return true;
         }
-        let new_cap = (ENV_CAP.max(8) * 2).max(needed);
+        let new_cap = (ENV_CAPACITY.max(8) * 2).max(needed);
         let bytes = (new_cap + 1) * size_of::<*mut c_char>();
         let new_arr = if environ.is_null() {
             malloc(bytes) as *mut *mut c_char
@@ -80,7 +80,7 @@ unsafe fn ensure_cap(needed: usize) -> bool {
             return false;
         }
         environ = new_arr;
-        ENV_CAP = new_cap;
+        ENV_CAPACITY = new_cap;
         *environ.add(ENV_LEN) = ptr::null_mut();
         true
     }
@@ -91,11 +91,11 @@ pub unsafe fn init_from_stack(stack: &StackRef<'_>) {
     unsafe {
         let _ = clearenv();
         let count = stack.env_count();
-        if !ensure_cap(count) {
+        if !ensure_capacity(count) {
             return;
         }
         for (k, v) in stack.env() {
-            let entry = alloc_kv_cstr(k.as_bytes(), v.as_bytes());
+            let entry = alloc_key_value_cstr(k.as_bytes(), v.as_bytes());
             if entry.is_null() {
                 break;
             }
@@ -164,7 +164,7 @@ pub unsafe extern "C" fn setenv(
                     if overwrite == 0 {
                         return 0;
                     }
-                    let new_entry = alloc_kv_cstr(name_bytes, val_bytes);
+                    let new_entry = alloc_key_value_cstr(name_bytes, val_bytes);
                     if new_entry.is_null() {
                         set_errno(PosixErrno::ENOMEM.0 as c_int);
                         return -1;
@@ -175,11 +175,11 @@ pub unsafe extern "C" fn setenv(
             }
         }
 
-        if !ensure_cap(ENV_LEN + 1) {
+        if !ensure_capacity(ENV_LEN + 1) {
             set_errno(PosixErrno::ENOMEM.0 as c_int);
             return -1;
         }
-        let new_entry = alloc_kv_cstr(name_bytes, val_bytes);
+        let new_entry = alloc_key_value_cstr(name_bytes, val_bytes);
         if new_entry.is_null() {
             set_errno(PosixErrno::ENOMEM.0 as c_int);
             return -1;
@@ -253,7 +253,7 @@ pub unsafe extern "C" fn putenv(string: *mut c_char) -> c_int {
                 }
             }
         }
-        if !ensure_cap(ENV_LEN + 1) {
+        if !ensure_capacity(ENV_LEN + 1) {
             set_errno(PosixErrno::ENOMEM.0 as c_int);
             return -1;
         }
@@ -273,7 +273,7 @@ pub unsafe extern "C" fn clearenv() -> c_int {
             environ = ptr::null_mut();
         }
         ENV_LEN = 0;
-        ENV_CAP = 0;
+        ENV_CAPACITY = 0;
     }
     0
 }

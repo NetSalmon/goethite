@@ -1,7 +1,7 @@
 //! ramfb 显示驱动（QEMU RamFB）。
 //!
 //! QEMU 的 ramfb 不暴露 MMIO 寄存器，而是通过 fw_cfg 的 `etc/ramfb` 文件配置：
-//! 把 [`RamfbCfg`]（大端）写入该文件后，QEMU 会把帧缓冲（guest RAM）扫描输出。
+//! 把 [`RamfbConfig`]（大端）写入该文件后，QEMU 会把帧缓冲（guest RAM）扫描输出。
 //! 帧缓冲使用 `DRM_FORMAT_XRGB8888`（32bpp，内存字节序 B,G,R,X）。帧缓冲从
 //! 伙伴系统分配、`Drop` 时归还；写入 fw_cfg 的是其物理地址。
 #![allow(dead_code)]
@@ -13,11 +13,8 @@ use goethite_sync::SpinLock;
 
 use crate::{
     device::{
-        Device, DeviceError, DeviceNaming, DeviceResult, FileType, Major,
-        desc::DeviceDesc,
-        driver::Driver,
-        fw_cfg::FwCfg,
-        preset, virt_to_phys,
+        Device, DeviceError, DeviceNaming, DeviceResult, FileType, Major, desc::DeviceDescriptor,
+        driver::Driver, fw_cfg::FwCfg, preset, virtual_to_physical,
     },
     mm::alloc::FRAME_ALLOCATOR,
 };
@@ -27,9 +24,9 @@ pub const WIDTH: u32 = 1024;
 /// 帧缓冲高度（像素）。
 pub const HEIGHT: u32 = 768;
 /// 每像素字节数（XRGB8888）。
-pub const BPP: u32 = 4;
+pub const BYTES_PER_PIXEL: u32 = 4;
 /// 每行字节数。
-pub const STRIDE: u32 = WIDTH * BPP;
+pub const STRIDE: u32 = WIDTH * BYTES_PER_PIXEL;
 
 /// 标准色卡占用的顶部高度（像素），下方留给图片轮播。
 pub const CARD_HEIGHT: u32 = 128;
@@ -40,11 +37,11 @@ pub const IMAGE_HEIGHT: u32 = HEIGHT - CARD_HEIGHT;
 const DRM_FORMAT_XRGB8888: u32 = 0x3432_5258;
 
 /// QEMU `struct RAMFBCfg` 的字节数（`QEMU_PACKED`，无对齐填充）。
-const RAMFB_CFG_SIZE: u32 = 28;
+const CONFIG_SIZE: u32 = 28;
 
 /// ramfb 配置结构（与 QEMU `struct RAMFBCfg` 一致，全部大端）。
 #[repr(C)]
-struct RamfbCfg {
+struct RamfbConfig {
     addr: u64,
     fourcc: u32,
     flags: u32,
@@ -53,7 +50,7 @@ struct RamfbCfg {
     stride: u32,
 }
 
-impl RamfbCfg {
+impl RamfbConfig {
     fn to_be_bytes(&self) -> [u8; 28] {
         let mut out = [0u8; 28];
         out[0..8].copy_from_slice(&self.addr.to_be_bytes());
@@ -74,7 +71,7 @@ struct Framebuffer {
 
 impl Framebuffer {
     fn alloc(size: usize) -> Option<Self> {
-        let start = FRAME_ALLOCATOR.lock().alloc_frame(size)?;
+        let start = FRAME_ALLOCATOR.lock().alloc_bytes(size)?;
         Some(Self { start, size })
     }
 
@@ -86,12 +83,12 @@ impl Framebuffer {
 
 impl Drop for Framebuffer {
     fn drop(&mut self) {
-        FRAME_ALLOCATOR.lock().dealloc_frame(self.start, self.size);
+        FRAME_ALLOCATOR.lock().dealloc_bytes(self.start, self.size);
     }
 }
 
 pub struct Ramfb {
-    fw: FwCfg,
+    fw_cfg: FwCfg,
     frame: Framebuffer,
     pub width: u32,
     pub height: u32,
@@ -100,31 +97,31 @@ pub struct Ramfb {
 
 impl Ramfb {
     /// 基于已探测到的 `fw_cfg` 定位 `etc/ramfb`，分配帧缓冲并下发配置。
-    pub fn from_fw_cfg(fw: FwCfg) -> Option<Self> {
-        let (selector, size) = fw.find_file("etc/ramfb")?;
-        if size != RAMFB_CFG_SIZE {
+    pub fn from_fw_cfg(fw_cfg: FwCfg) -> Option<Self> {
+        let (selector, size) = fw_cfg.find_file("etc/ramfb")?;
+        if size != CONFIG_SIZE {
             return None;
         }
 
         let width = WIDTH;
         let height = HEIGHT;
         let stride = STRIDE;
-        let fb_bytes = (width * height * BPP) as usize;
+        let fb_bytes = (width * height * BYTES_PER_PIXEL) as usize;
 
         let frame = Framebuffer::alloc(fb_bytes)?;
 
-        let cfg = RamfbCfg {
-            addr: virt_to_phys(frame.start) as u64,
+        let cfg = RamfbConfig {
+            addr: virtual_to_physical(frame.start) as u64,
             fourcc: DRM_FORMAT_XRGB8888,
             flags: 0,
             width,
             height,
             stride,
         };
-        fw.write(selector, &cfg.to_be_bytes()).ok()?;
+        fw_cfg.write(selector, &cfg.to_be_bytes()).ok()?;
 
         Some(Self {
-            fw,
+            fw_cfg,
             frame,
             width,
             height,
@@ -139,12 +136,12 @@ impl Ramfb {
 
     /// fw_cfg 访问器（供后续查询 / 调试）。
     pub fn fw_cfg(&self) -> &FwCfg {
-        &self.fw
+        &self.fw_cfg
     }
 
     /// 帧缓冲起始物理地址。
     pub fn base(&self) -> usize {
-        virt_to_phys(self.frame.start)
+        virtual_to_physical(self.frame.start)
     }
 
     /// 整屏填充单一颜色（`0x00RRGGBB`）。
@@ -182,15 +179,15 @@ impl Ramfb {
     /// 帧缓冲 `(x, y)` 处（逐行 memcpy）。
     pub fn blit(&mut self, src: &[u8], x: u32, y: u32, w: u32, h: u32) {
         let width = self.width;
-        let need = (w * h * BPP) as usize;
+        let need = (w * h * BYTES_PER_PIXEL) as usize;
         if src.len() < need {
             return;
         }
 
         let fb = self.frame.as_bytes_mut();
-        let row_bytes = (w * BPP) as usize;
+        let row_bytes = (w * BYTES_PER_PIXEL) as usize;
         for row in 0..h {
-            let dst_off = ((y + row) * width + x) as usize * BPP as usize;
+            let dst_off = ((y + row) * width + x) as usize * BYTES_PER_PIXEL as usize;
             let src_off = row as usize * row_bytes;
             unsafe {
                 core::ptr::copy_nonoverlapping(
@@ -278,19 +275,19 @@ impl Driver for RamfbDriver {
     }
 
     fn major(&self) -> Major {
-        Major::Static(preset::FB)
+        Major::Static(preset::FRAMEBUFFER)
     }
 
     fn file_type(&self) -> FileType {
-        FileType::CHR
+        FileType::CHAR
     }
 
     fn naming(&self) -> DeviceNaming {
         DeviceNaming::Numeric("fb")
     }
 
-    fn probe(&self, desc: &Arc<DeviceDesc>) -> Result<Arc<dyn Device>, DeviceError> {
-        let fw = FwCfg::from_desc(desc).ok_or(DeviceError::NotReady)?;
+    fn probe(&self, desc: &Arc<DeviceDescriptor>) -> Result<Arc<dyn Device>, DeviceError> {
+        let fw = FwCfg::from_descriptor(desc).ok_or(DeviceError::NotReady)?;
         let fb = Ramfb::from_fw_cfg(fw).ok_or(DeviceError::NotReady)?;
         Ok(Arc::new(RamfbDevice(SpinLock::new(fb))))
     }

@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use goethite_fs::{
     BlockDevice, FsError, IoError, IoResult, MountFlags, MountInfo, SECTOR_SIZE, Whence,
     path::{Component, Path, PathBuf},
-    types::{FileType, Mode},
+    types::{FileType, FileMode},
     vfs::{AccessMode, File, FileSystem, OpenFlags, Stat, Vfs, file_ops::FileOps},
 };
 
@@ -89,8 +89,8 @@ fn pathbuf_push_pop_join() {
 
 #[test]
 fn mode_bits_and_file_types() {
-    let mode = Mode::from(0o100644u16);
-    assert_eq!(mode.file_type(), FileType::REG);
+    let mode = FileMode::from(0o100644u16);
+    assert_eq!(mode.file_type(), FileType::REGULAR);
     assert!(mode.user_read());
     assert!(mode.user_write());
     assert!(!mode.user_execute());
@@ -98,8 +98,8 @@ fn mode_bits_and_file_types() {
     assert!(mode.other_read());
     assert!(!mode.setuid());
 
-    let mut mode = Mode::from(0o40755u16);
-    assert_eq!(mode.file_type(), FileType::DIR);
+    let mut mode = FileMode::from(0o40755u16);
+    assert_eq!(mode.file_type(), FileType::DIRECTORY);
     assert!(mode.user_execute());
     assert!(mode.group_execute());
     assert!(mode.other_execute());
@@ -107,9 +107,9 @@ fn mode_bits_and_file_types() {
     assert!(mode.setuid());
     assert_eq!(u16::from(mode) & 0o4000, 0o4000);
 
-    assert_eq!(u16::from(FileType::REG), 0o10);
-    assert_eq!(u16::from(FileType::DIR), 0o4);
-    assert_eq!(FileType::from(0o12u16), FileType::LNK);
+    assert_eq!(u16::from(FileType::REGULAR), 0o10);
+    assert_eq!(u16::from(FileType::DIRECTORY), 0o4);
+    assert_eq!(FileType::from(0o12u16), FileType::SYMLINK);
 }
 
 #[test]
@@ -118,9 +118,9 @@ fn fs_error_errno_and_display() {
     assert_eq!(FsError::Io.errno(), 5);
     assert_eq!(FsError::Busy.errno(), 16);
     assert_eq!(FsError::NoDevice.errno(), 19);
-    assert_eq!(FsError::NotDir.errno(), 20);
-    assert_eq!(FsError::IsDir.errno(), 21);
-    assert_eq!(FsError::Invalid.errno(), 22);
+    assert_eq!(FsError::NotDirectory.errno(), 20);
+    assert_eq!(FsError::IsDirectory.errno(), 21);
+    assert_eq!(FsError::InvalidArgument.errno(), 22);
     assert_eq!(FsError::NoSpace.errno(), 28);
     assert_eq!(FsError::ReadOnly.errno(), 30);
     assert_eq!(FsError::Unsupported.errno(), 95);
@@ -139,7 +139,7 @@ fn open_flags() {
     assert!(OpenFlags::read_write().can_read());
     assert!(OpenFlags::read_write().can_write());
 
-    assert_eq!(OpenFlags::read_write().accmode(), AccessMode::READ_WRITE);
+    assert_eq!(OpenFlags::read_write().access_mode(), AccessMode::READ_WRITE);
     let flags = OpenFlags::builder()
         .set_create(true)
         .set_truncate(true)
@@ -219,9 +219,9 @@ fn block_device_byte_access_across_sectors() {
 
 #[test]
 fn whence_values() {
-    assert_eq!(Whence::SEEK_SET.0, 0);
-    assert_eq!(Whence::SEEK_CUR.0, 1);
-    assert_eq!(Whence::SEEK_END.0, 2);
+    assert_eq!(Whence::START.0, 0);
+    assert_eq!(Whence::CURRENT.0, 1);
+    assert_eq!(Whence::END.0, 2);
 }
 
 // ===== VFS =====
@@ -243,13 +243,13 @@ impl FileOps for FakeOps {
     fn seek(&self, current: u64, offset: i64, whence: Whence) -> goethite_fs::FsResult<i64> {
         let size = 18i64;
         let new = match whence {
-            Whence::SEEK_SET => offset,
-            Whence::SEEK_CUR => current as i64 + offset,
-            Whence::SEEK_END => size + offset,
-            _ => return Err(FsError::Invalid),
+            Whence::START => offset,
+            Whence::CURRENT => current as i64 + offset,
+            Whence::END => size + offset,
+            _ => return Err(FsError::InvalidArgument),
         };
         if new < 0 {
-            return Err(FsError::Invalid);
+            return Err(FsError::InvalidArgument);
         }
         Ok(new)
     }
@@ -258,11 +258,11 @@ impl FileOps for FakeOps {
 struct FakeFs;
 
 impl FileSystem for FakeFs {
-    fn open(&self, path: &Path, flags: OpenFlags, _mode: Mode) -> goethite_fs::FsResult<File> {
+    fn open(&self, path: &Path, flags: OpenFlags, _mode: FileMode) -> goethite_fs::FsResult<File> {
         Ok(File::from_ops(
             path.file_name().unwrap_or("/"),
             42,
-            Mode::from(0o100644u16),
+            FileMode::from(0o100644u16),
             Arc::new(FakeOps),
             flags,
         ))
@@ -270,17 +270,18 @@ impl FileSystem for FakeFs {
 
     fn stat(&self, _path: &Path) -> goethite_fs::FsResult<Stat> {
         Ok(Stat {
-            ino: 1,
-            mode: Mode::from(0o40755u16),
+            device_id: 0,
+            inode_id: 1,
+            mode: FileMode::from(0o40755u16),
             size: 0,
-            nlinks: 2,
-            mtime: 0,
+            link_count: 2,
+            modified_time: 0,
             uid: 0,
             gid: 0,
         })
     }
 
-    fn mkdir(&self, _: &Path, _: Mode) -> goethite_fs::FsResult<()> {
+    fn create_dir(&self, _: &Path, _: FileMode) -> goethite_fs::FsResult<()> {
         Err(FsError::Unsupported)
     }
 
@@ -288,7 +289,7 @@ impl FileSystem for FakeFs {
         Err(FsError::Unsupported)
     }
 
-    fn rmdir(&self, _: &Path) -> goethite_fs::FsResult<()> {
+    fn remove_dir(&self, _: &Path) -> goethite_fs::FsResult<()> {
         Err(FsError::Unsupported)
     }
 
@@ -304,7 +305,7 @@ impl FileSystem for FakeFs {
         Err(FsError::Unsupported)
     }
 
-    fn readlink(&self, _: &Path) -> goethite_fs::FsResult<PathBuf> {
+    fn read_link(&self, _: &Path) -> goethite_fs::FsResult<PathBuf> {
         Err(FsError::Unsupported)
     }
 
@@ -324,7 +325,7 @@ fn vfs_mount_and_resolve() {
     assert_eq!(vfs.stat(&Path::new("/x")).unwrap_err(), FsError::NotFound);
     assert_eq!(
         vfs.mount(&Path::new("relative"), Arc::new(FakeFs)),
-        Err(FsError::Invalid)
+        Err(FsError::InvalidArgument)
     );
 
     vfs.mount(&Path::new("/"), Arc::new(FakeFs)).unwrap();
@@ -334,21 +335,21 @@ fn vfs_mount_and_resolve() {
     );
 
     let stat = vfs.stat(&Path::new("/anything")).unwrap();
-    assert_eq!(stat.ino, 1);
-    assert_eq!(stat.mode.file_type(), FileType::DIR);
+    assert_eq!(stat.inode_id, 1);
+    assert_eq!(stat.mode.file_type(), FileType::DIRECTORY);
 
     let file = vfs
-        .open(&Path::new("/hello"), OpenFlags::read_only(), Mode::from(0))
+        .open(&Path::new("/hello"), OpenFlags::read_only(), FileMode::from(0))
         .unwrap();
-    assert_eq!(file.stat().unwrap().ino, 42);
+    assert_eq!(file.stat().unwrap().inode_id, 42);
     assert_eq!(file.mount().unwrap().path(), "/");
     assert_eq!(file.mount().unwrap().open_files(), 1);
-    assert_eq!(vfs.umount(&Path::new("/")), Err(FsError::Busy));
+    assert_eq!(vfs.unmount(&Path::new("/")), Err(FsError::Busy));
     drop(file);
 
     assert_eq!(vfs.sync(), Ok(()));
-    assert_eq!(vfs.umount(&Path::new("/")), Ok(()));
-    assert_eq!(vfs.umount(&Path::new("/")), Err(FsError::Invalid));
+    assert_eq!(vfs.unmount(&Path::new("/")), Ok(()));
+    assert_eq!(vfs.unmount(&Path::new("/")), Err(FsError::InvalidArgument));
 }
 
 #[test]
@@ -378,7 +379,7 @@ fn vfs_mount_type_remount_and_listing() {
         }]
     );
     assert_eq!(
-        vfs.open(&Path::new("/a"), OpenFlags::write_only(), Mode::from(0))
+        vfs.open(&Path::new("/a"), OpenFlags::write_only(), FileMode::from(0))
             .unwrap_err(),
         FsError::ReadOnly
     );
@@ -387,7 +388,7 @@ fn vfs_mount_type_remount_and_listing() {
     assert!(!vfs.mounts()[0].read_only);
     assert_eq!(
         vfs.remount(&Path::new("/missing"), MountFlags::new()),
-        Err(FsError::Invalid)
+        Err(FsError::InvalidArgument)
     );
 }
 
@@ -403,7 +404,7 @@ fn vfs_rename_across_mounts_is_cross_device() {
     );
     assert_eq!(
         vfs.rename(&Path::new("relative"), &Path::new("/b/y")),
-        Err(FsError::Invalid)
+        Err(FsError::InvalidArgument)
     );
 }
 
@@ -412,7 +413,7 @@ fn vfs_file_operations_use_shared_offset() {
     let file = File::from_ops(
         "fake",
         42,
-        Mode::from(0o100644u16),
+        FileMode::from(0o100644u16),
         Arc::new(FakeOps),
         OpenFlags::read_only(),
     );
@@ -422,13 +423,158 @@ fn vfs_file_operations_use_shared_offset() {
     assert_eq!(&buffer, b"fake");
     assert_eq!(file.offset(), 4);
 
-    assert_eq!(file.seek(0, Whence::SEEK_SET).unwrap(), 0);
-    assert_eq!(file.seek(2, Whence::SEEK_END).unwrap(), 20);
-    assert_eq!(file.seek(-4, Whence::SEEK_CUR).unwrap(), 16);
-    assert_eq!(file.seek(-100, Whence::SEEK_SET), Err(FsError::Invalid));
-    assert_eq!(file.seek(0, Whence::from(99i32)), Err(FsError::Invalid));
+    assert_eq!(file.seek(0, Whence::START).unwrap(), 0);
+    assert_eq!(file.seek(2, Whence::END).unwrap(), 20);
+    assert_eq!(file.seek(-4, Whence::CURRENT).unwrap(), 16);
+    assert_eq!(file.seek(-100, Whence::START), Err(FsError::InvalidArgument));
+    assert_eq!(file.seek(0, Whence::from(99i32)), Err(FsError::InvalidArgument));
 
     // 克隆的文件句柄共享同一偏移。
     let clone = file.clone();
     assert_eq!(clone.offset(), file.offset());
+}
+
+#[test]
+fn mode_dac_permission_checks() {
+    use goethite_fs::types::AccessRequest;
+
+    // 0o100640: owner rw-, group r--, other ---
+    let mode = FileMode::from(0o100640u16);
+    // root 绕过 DAC 检查
+    assert!(mode.check_access(1000, 100, 0, 0, AccessRequest::READ_WRITE));
+    assert!(mode.check_access(1000, 100, 0, 0, AccessRequest::EXECUTE));
+
+    // owner 匹配（uid=1000）：可读可写，不可执行
+    assert!(mode.check_access(1000, 100, 1000, 200, AccessRequest::READ));
+    assert!(mode.check_access(1000, 100, 1000, 200, AccessRequest::WRITE));
+    assert!(mode.check_access(1000, 100, 1000, 200, AccessRequest::READ_WRITE));
+    assert!(!mode.check_access(1000, 100, 1000, 200, AccessRequest::EXECUTE));
+
+    // group 匹配（uid!=1000, gid=100）：仅可读
+    assert!(mode.check_access(1000, 100, 2000, 100, AccessRequest::READ));
+    assert!(!mode.check_access(1000, 100, 2000, 100, AccessRequest::WRITE));
+    assert!(!mode.check_access(1000, 100, 2000, 100, AccessRequest::EXECUTE));
+
+    // other 匹配（uid!=1000, gid!=100）：无权限
+    assert!(!mode.check_access(1000, 100, 2000, 200, AccessRequest::READ));
+    assert!(!mode.check_access(1000, 100, 2000, 200, AccessRequest::WRITE));
+
+    // 严格优先级：owner 位为 0 时不回退到 group/other 位（0o077）
+    let owner_denied = FileMode::from(0o100077u16);
+    assert!(!owner_denied.check_access(1000, 100, 1000, 100, AccessRequest::READ));
+    assert!(owner_denied.check_access(1000, 100, 2000, 100, AccessRequest::READ_WRITE));
+    assert!(owner_denied.check_access(1000, 100, 2000, 200, AccessRequest::EXECUTE));
+}
+
+#[test]
+fn vfs_mount_assigns_unique_dev() {
+    struct DeviceBackedFs(u64);
+
+    impl FileSystem for DeviceBackedFs {
+        fn open(&self, path: &Path, flags: OpenFlags, mode: FileMode) -> goethite_fs::FsResult<File> {
+            FakeFs.open(path, flags, mode)
+        }
+        fn stat(&self, path: &Path) -> goethite_fs::FsResult<Stat> {
+            FakeFs.stat(path)
+        }
+        fn create_dir(&self, path: &Path, mode: FileMode) -> goethite_fs::FsResult<()> {
+            FakeFs.create_dir(path, mode)
+        }
+        fn unlink(&self, path: &Path) -> goethite_fs::FsResult<()> {
+            FakeFs.unlink(path)
+        }
+        fn remove_dir(&self, path: &Path) -> goethite_fs::FsResult<()> {
+            FakeFs.remove_dir(path)
+        }
+        fn rename(&self, old: &Path, new: &Path) -> goethite_fs::FsResult<()> {
+            FakeFs.rename(old, new)
+        }
+        fn link(&self, old: &Path, new: &Path) -> goethite_fs::FsResult<()> {
+            FakeFs.link(old, new)
+        }
+        fn symlink(&self, target: &str, link_path: &Path) -> goethite_fs::FsResult<()> {
+            FakeFs.symlink(target, link_path)
+        }
+        fn read_link(&self, path: &Path) -> goethite_fs::FsResult<PathBuf> {
+            FakeFs.read_link(path)
+        }
+        fn sync(&self) -> goethite_fs::FsResult<()> {
+            FakeFs.sync()
+        }
+        fn device_id(&self) -> Option<u64> {
+            Some(self.0)
+        }
+    }
+
+    let vfs = Vfs::new();
+    // 有底层设备：直接使用实际设备号（不消耗匿名设备号）。
+    const REAL_DEV: u64 = 0x0300;
+    vfs.mount(&Path::from("/"), Arc::new(DeviceBackedFs(REAL_DEV)))
+        .unwrap();
+    // 无底层设备：由匿名设备号分配器分配（从 1 起）。
+    vfs.mount(&Path::from("/tmp"), Arc::new(FakeFs)).unwrap();
+    vfs.mount(&Path::from("/dev"), Arc::new(FakeFs)).unwrap();
+
+    let root_stat = vfs.stat(&Path::from("/a")).unwrap();
+    let tmp_stat = vfs.stat(&Path::from("/tmp/a")).unwrap();
+    let dev_stat = vfs.stat(&Path::from("/dev/a")).unwrap();
+
+    assert_eq!(root_stat.device_id, REAL_DEV);
+    assert_eq!(tmp_stat.device_id, 1);
+    assert_eq!(dev_stat.device_id, 2);
+
+    let root_file = vfs
+        .open(&Path::from("/a"), OpenFlags::read_only(), FileMode::from(0u16))
+        .unwrap();
+    let tmp_file = vfs
+        .open(
+            &Path::from("/tmp/a"),
+            OpenFlags::read_only(),
+            FileMode::from(0u16),
+        )
+        .unwrap();
+    assert_eq!(root_file.stat().unwrap().device_id, REAL_DEV);
+    assert_eq!(tmp_file.stat().unwrap().device_id, 1);
+
+    // 卸载匿名挂载后设备号归还分配器，可被后续挂载复用。
+    drop(tmp_file);
+    vfs.unmount(&Path::from("/tmp")).unwrap();
+    vfs.mount(&Path::from("/run"), Arc::new(FakeFs)).unwrap();
+    assert_eq!(vfs.stat(&Path::from("/run/a")).unwrap().device_id, 1);
+}
+
+#[test]
+fn vfs_uses_injected_anon_dev_alloc() {
+    use core::sync::atomic::{AtomicU64, Ordering};
+    use goethite_fs::AnonDeviceAllocator;
+
+    struct CustomAlloc {
+        next: AtomicU64,
+        last_freed: AtomicU64,
+    }
+
+    impl AnonDeviceAllocator for CustomAlloc {
+        fn alloc(&self) -> Option<u64> {
+            Some(self.next.fetch_add(1, Ordering::Relaxed))
+        }
+
+        fn dealloc(&self, device_id: u64) {
+            self.last_freed.store(device_id, Ordering::Relaxed);
+        }
+    }
+
+    static ALLOC: CustomAlloc = CustomAlloc {
+        next: AtomicU64::new(42),
+        last_freed: AtomicU64::new(0),
+    };
+
+    let vfs = Vfs::with_anon_device_allocator(&ALLOC);
+    vfs.mount(&Path::from("/"), Arc::new(FakeFs)).unwrap();
+    vfs.mount(&Path::from("/tmp"), Arc::new(FakeFs)).unwrap();
+
+    assert_eq!(vfs.stat(&Path::from("/a")).unwrap().device_id, 42);
+    assert_eq!(vfs.stat(&Path::from("/tmp/a")).unwrap().device_id, 43);
+
+    vfs.unmount(&Path::from("/tmp")).unwrap();
+    assert_eq!(ALLOC.last_freed.load(Ordering::Relaxed), 43);
 }

@@ -11,7 +11,7 @@ use core::{
     slice, str,
 };
 
-use goethite_abi::{PosixErrno, SysResult, SyscallOps};
+use goethite_abi::{PosixErrno, SyscallResult, SyscallOps};
 use goethite_syscall::Syscalls;
 
 use crate::{
@@ -21,7 +21,7 @@ use crate::{
 };
 
 #[inline]
-fn cvt_i32<T: TryInto<c_int>>(res: SysResult<T>) -> c_int {
+fn convert_i32<T: TryInto<c_int>>(res: SyscallResult<T>) -> c_int {
     match res {
         Ok(v) => v.try_into().unwrap_or(0),
         Err(e) => {
@@ -32,7 +32,7 @@ fn cvt_i32<T: TryInto<c_int>>(res: SysResult<T>) -> c_int {
 }
 
 #[inline]
-fn cvt_isize(res: SysResult<usize>) -> isize {
+fn convert_isize(res: SyscallResult<usize>) -> isize {
     match res {
         Ok(v) => v as isize,
         Err(e) => {
@@ -57,7 +57,7 @@ pub unsafe extern "C" fn open(path: *const c_char, flags: c_int, mode: c_uint) -
         set_errno(PosixErrno::EINVAL.0 as c_int);
         return -1;
     };
-    cvt_i32(Syscalls::open(path_str, flags as u32, mode as u16))
+    convert_i32(Syscalls::open(path_str, flags as u32, mode as u16))
 }
 
 #[unsafe(no_mangle)]
@@ -86,7 +86,7 @@ pub unsafe extern "C" fn read(fd: c_int, buf: *mut c_void, count: usize) -> isiz
         return -1;
     }
     let dst = unsafe { slice::from_raw_parts_mut(buf as *mut u8, count) };
-    cvt_isize(Syscalls::read(fd as usize, dst))
+    convert_isize(Syscalls::read(fd as usize, dst))
 }
 
 #[unsafe(no_mangle)]
@@ -100,12 +100,12 @@ pub unsafe extern "C" fn write(fd: c_int, buf: *const c_void, count: usize) -> i
         return -1;
     }
     let src = unsafe { slice::from_raw_parts(buf as *const u8, count) };
-    cvt_isize(Syscalls::write(fd as usize, src))
+    convert_isize(Syscalls::write(fd as usize, src))
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn fork() -> c_int {
-    cvt_i32(Syscalls::spawn_process())
+    convert_i32(Syscalls::spawn_process())
 }
 
 /// POSIX `execve`：把 C 风格 `argv` / `envp`（`"K=V"`）转换为 goethite 原生 `&[&str]` / `&[(&str, &str)]`。
@@ -219,7 +219,7 @@ pub unsafe extern "C" fn execve(
             free(args_buf as *mut c_void);
         }
     }
-    cvt_i32(res)
+    convert_i32(res)
 }
 
 /// POSIX `WNOHANG` 标志。
@@ -261,6 +261,129 @@ pub extern "C" fn sched_yield() -> c_int {
         Ok(()) => 0,
         Err(e) => {
             set_errno(e.0 as c_int);
+            -1
+        }
+    }
+}
+
+#[inline]
+fn convert_unit(res: SyscallResult<()>) -> c_int {
+    match res {
+        Ok(()) => 0,
+        Err(e) => {
+            set_errno(e.0 as c_int);
+            -1
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn getuid() -> c_uint {
+    Syscalls::uid().unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn geteuid() -> c_uint {
+    Syscalls::effective_uid().unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn getgid() -> c_uint {
+    Syscalls::gid().unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn getegid() -> c_uint {
+    Syscalls::effective_gid().unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn setuid(uid: c_uint) -> c_int {
+    convert_unit(Syscalls::set_uid(uid))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn seteuid(euid: c_uint) -> c_int {
+    convert_unit(Syscalls::set_effective_uid(euid))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn setgid(gid: c_uint) -> c_int {
+    convert_unit(Syscalls::set_gid(gid))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn setegid(egid: c_uint) -> c_int {
+    convert_unit(Syscalls::set_effective_gid(egid))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn setreuid(ruid: c_uint, euid: c_uint) -> c_int {
+    convert_unit(Syscalls::set_re_uid(ruid, euid))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn setregid(rgid: c_uint, egid: c_uint) -> c_int {
+    convert_unit(Syscalls::set_re_gid(rgid, egid))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn setresuid(ruid: c_uint, euid: c_uint, suid: c_uint) -> c_int {
+    convert_unit(Syscalls::set_res_uid(ruid, euid, suid))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn setresgid(rgid: c_uint, egid: c_uint, sgid: c_uint) -> c_int {
+    convert_unit(Syscalls::set_res_gid(rgid, egid, sgid))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn getresuid(
+    ruid: *mut c_uint,
+    euid: *mut c_uint,
+    suid: *mut c_uint,
+) -> c_int {
+    if ruid.is_null() || euid.is_null() || suid.is_null() {
+        set_errno(PosixErrno::EFAULT.0 as c_int);
+        return -1;
+    }
+    match Syscalls::res_uid() {
+        Ok((r, e, s)) => {
+            unsafe {
+                *ruid = r;
+                *euid = e;
+                *suid = s;
+            }
+            0
+        }
+        Err(err) => {
+            set_errno(err.0 as c_int);
+            -1
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn getresgid(
+    rgid: *mut c_uint,
+    egid: *mut c_uint,
+    sgid: *mut c_uint,
+) -> c_int {
+    if rgid.is_null() || egid.is_null() || sgid.is_null() {
+        set_errno(PosixErrno::EFAULT.0 as c_int);
+        return -1;
+    }
+    match Syscalls::res_gid() {
+        Ok((r, e, s)) => {
+            unsafe {
+                *rgid = r;
+                *egid = e;
+                *sgid = s;
+            }
+            0
+        }
+        Err(err) => {
+            set_errno(err.0 as c_int);
             -1
         }
     }

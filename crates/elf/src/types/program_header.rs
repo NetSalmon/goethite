@@ -57,7 +57,7 @@ bits! {
 #[derive(Debug)]
 pub struct ProgramHeader {
     /// 程序头类型（`p_type`）。
-    pub r#type: ProgramType,
+    pub program_type: ProgramType,
     /// 标志位（`p_flags`）。
     pub flags: ProgramFlags,
     /// 段在文件中的字节偏移（`p_offset`）。
@@ -69,7 +69,7 @@ pub struct ProgramHeader {
     /// 段在文件中的字节大小（`p_filesz`）。
     pub file_size: u64,
     /// 段在内存中的字节大小（`p_memsz`）。
-    pub mem_size: u64,
+    pub memory_size: u64,
     /// 段对齐要求（`p_align`）。
     pub align: u64,
 }
@@ -113,8 +113,8 @@ impl Display for ProgramFlags {
 }
 
 impl ElfHeader {
-    /// 从文件头的程序头表偏移处开始，构造遍历 `program_header_num` 个程序头的迭代器。
-    pub fn ph_iter(&self) -> ProgramHeaderIterator<'_> {
+    /// 从文件头的程序头表偏移处开始，构造遍历 `program_header_count` 个程序头的迭代器。
+    pub fn program_headers(&self) -> ProgramHeaderIter<'_> {
         // e_phoff 是相对文件起始（即 ElfHeader）的字节偏移，需要按字节换算指针。
         let ptr = unsafe {
             (self as *const ElfHeader)
@@ -122,9 +122,9 @@ impl ElfHeader {
                 .add(self.program_header_offset as usize)
         };
 
-        ProgramHeaderIterator {
+        ProgramHeaderIter {
             start: ptr.cast(),
-            len: self.program_header_num as usize,
+            len: self.program_header_count as usize,
             current: 0,
             _phantom: PhantomData,
         }
@@ -133,16 +133,16 @@ impl ElfHeader {
 
 /// 程序头迭代器。
 ///
-/// 由 [`ElfHeader::ph_iter`] 构造，按顺序产出指向各程序头的引用
+/// 由 [`ElfHeader::program_headers`] 构造，按顺序产出指向各程序头的引用
 /// `&ProgramHeader`。
-pub struct ProgramHeaderIterator<'a> {
+pub struct ProgramHeaderIter<'a> {
     start: *const ProgramHeader,
     len: usize,
     current: usize,
     _phantom: PhantomData<&'a ElfHeader>,
 }
 
-impl<'a> Iterator for ProgramHeaderIterator<'a> {
+impl<'a> Iterator for ProgramHeaderIter<'a> {
     type Item = &'a ProgramHeader;
 
     fn next(&mut self) -> Option<Self::Item> {

@@ -7,14 +7,14 @@
 
 use core::fmt::{Debug, Display, Formatter, Write};
 
-use goethite_fs::types::{FileType, Mode, S_IFMT};
+use goethite_fs::types::{FILE_TYPE_MASK, FileMode, FileType};
 use goethite_macros::numeric;
 
 #[repr(transparent)]
 #[derive(Clone)]
-pub struct MinixString<const T: usize>(pub [u8; T]);
+pub struct MinixString<const N: usize>(pub [u8; N]);
 
-impl<const T: usize> Debug for MinixString<T> {
+impl<const N: usize> Debug for MinixString<N> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::result::Result<(), core::fmt::Error> {
         f.write_char('"')?;
         for i in self.0 {
@@ -28,7 +28,7 @@ impl<const T: usize> Debug for MinixString<T> {
     }
 }
 
-impl<const T: usize> Display for MinixString<T> {
+impl<const N: usize> Display for MinixString<N> {
     fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
         for i in self.0 {
             match i {
@@ -44,40 +44,40 @@ impl<const T: usize> Display for MinixString<T> {
 #[repr(C)]
 #[derive(Debug, Clone)]
 pub struct DiskInode {
-    pub mode: Mode, // 文件类型和 RWX 访问控制位
-    pub uid: u16,   // 文件属主的用户 ID
-    pub size: u32,  // 文件大小, 以 byte 计数
-    pub mtime: u32, // 自从 1970.1.1 以来的秒数
-    pub gid: u8,    // 文件属主 所属的组
-    pub nlinks: u8, // 该节点被多少个目录所链接
+    pub mode: FileMode,     // 文件类型和 RWX 访问控制位
+    pub uid: u16,           // 文件属主的用户 ID
+    pub size: u32,          // 文件大小, 以 byte 计数
+    pub modified_time: u32, // 自从 1970.1.1 以来的秒数
+    pub gid: u8,            // 文件属主 所属的组
+    pub link_count: u8,     // 该节点被多少个目录所链接
 
     /*
-     * zone[0] - zone[6] 分别指向 7 个直接块
-     * zone[7] 指向间接块
-     * zone[8] 指向双重间接块
+     * zones[0] - zones[6] 分别指向 7 个直接块
+     * zones[7] 指向间接块
+     * zones[8] 指向双重间接块
      */
-    pub zone: [u16; 9],
+    pub zones: [u16; 9],
 }
 
 #[repr(C)]
 #[derive(Debug, Clone)]
-pub struct DirEntryRaw<const T: usize> {
-    pub ino: u16,
-    pub name: MinixString<T>,
+pub struct RawDirEntry<const N: usize> {
+    pub inode: u16,
+    pub name: MinixString<N>,
 }
 
-pub type DirEntryV1_14 = DirEntryRaw<14>;
-pub type DirEntryV1_30 = DirEntryRaw<30>;
+pub type DirEntryV1Len14 = RawDirEntry<14>;
+pub type DirEntryV1Len30 = RawDirEntry<30>;
 
 #[repr(C)]
 #[derive(Debug, Clone)]
 pub struct DiskSuperBlock {
-    pub ninodes: u16,         // number of inodes
-    pub nzones: u16,          // number of zones
-    pub imap_blocks: u16,     // i 节点位图 占用块的数目
-    pub zmap_blocks: u16,     // 数据块位图 占用的块的数目
-    pub first_data_zone: u16, // 第一个 数据块 的块号
-    pub log_zone_size: u16,   // 一个虚拟块的大小 = 1024 << log_zone_size
+    pub inode_count: u16,         // number of inodes
+    pub zone_count: u16,          // number of zones
+    pub inode_bitmap_blocks: u16, // i 节点位图 占用块的数目
+    pub zone_bitmap_blocks: u16,  // 数据块位图 占用的块的数目
+    pub first_data_zone: u16,     // 第一个 数据块 的块号
+    pub log_zone_size: u16,       // 一个虚拟块的大小 = 1024 << log_zone_size
 
     pub max_size: u32,       // 能存放的最大文件大小(以 byte 计数)
     pub magic: MinixFsMagic, // magic number
@@ -92,26 +92,26 @@ impl DiskSuperBlock {
 
     #[inline]
     pub fn inode_table_offset(&self) -> usize {
-        (2 + self.imap_blocks + self.zmap_blocks) as usize * self.zone_size()
+        (2 + self.inode_bitmap_blocks + self.zone_bitmap_blocks) as usize * self.zone_size()
     }
 }
 
 #[repr(C)]
 #[derive(Debug, Clone)]
 pub struct Inode {
-    pub dev: u16,       // i 节点所在的磁盘
-    pub ino: u16,       // i 节点号码
+    pub device_id: u16, // i 节点所在的磁盘
+    pub inode_id: u16,  // i 节点号码
     pub ref_count: u16, // 内存引用计数
     pub flags: u16,
-    pub atime: u16,
-    pub ctime: u16,
-    pub mode: Mode,
+    pub access_time: u16,
+    pub change_time: u16,
+    pub mode: FileMode,
     pub uid: u16,
     pub size: u32,
-    pub mtime: u32,
+    pub modified_time: u32,
     pub gid: u8,
-    pub nlinks: u8,
-    pub zone: [u16; 9],
+    pub link_count: u8,
+    pub zones: [u16; 9],
 }
 
 numeric! {

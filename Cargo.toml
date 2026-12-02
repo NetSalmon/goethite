@@ -26,6 +26,7 @@ goethite-elf = { path = "crates/elf" }
 goethite-stack = { path = "crates/stack" }
 paste = "1.0.15"
 thiserror = { version = "2.0.20", default-features = false }
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "password-hash", "zeroize"] }
 
 [[bin]]
 name = "goethite"

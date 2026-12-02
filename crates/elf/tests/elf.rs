@@ -7,8 +7,8 @@ use goethite_elf::{
 fn elf_header_bytes() -> Vec<u8> {
     let mut bytes = vec![0u8; size_of::<ElfHeader>()];
     bytes[0..4].copy_from_slice(b"\x7fELF");
-    bytes[4] = ElfClass::CLASS64.0; // e_ident[EI_CLASS]
-    bytes[5] = Endianness::LSB.0; // e_ident[EI_DATA]
+    bytes[4] = ElfClass::ELF64.0; // e_ident[EI_CLASS]
+    bytes[5] = Endianness::LITTLE.0; // e_ident[EI_DATA]
     bytes[6] = 1; // e_ident[EI_VERSION]
     bytes[7] = 3; // e_ident[EI_OSABI] = Linux
     bytes[8] = 0; // e_ident[EI_ABIVERSION]
@@ -31,14 +31,14 @@ fn parse_and_validate_header() {
     let header = ElfHeader::try_from(&bytes[..]).expect("header should parse");
 
     assert!(header.ident.is_elf());
-    assert_eq!(header.ident.class(), ElfClass::CLASS64);
-    assert_eq!(header.ident.data(), Endianness::LSB);
-    assert_eq!(header.r#type, ElfType::EXEC);
+    assert_eq!(header.ident.class(), ElfClass::ELF64);
+    assert_eq!(header.ident.endianness(), Endianness::LITTLE);
+    assert_eq!(header.elf_type, ElfType::EXEC);
     assert_eq!(header.machine, ElfMachine::RISCV);
     assert_eq!(header.entry, 0x0040_1000);
     assert_eq!(header.program_header_offset, 64);
     assert_eq!(header.program_header_entry_size, 56);
-    assert_eq!(header.program_header_num, 2);
+    assert_eq!(header.program_header_count, 2);
     assert!(header.validate().is_ok());
 
     // 结构体布局与 ELF64 规范一致。
@@ -62,12 +62,12 @@ fn validate_reports_reason() {
     assert!(matches!(header.validate(), Err(ElfError::NotElf)));
 
     let mut bytes = elf_header_bytes();
-    bytes[5] = Endianness::MSB.0;
+    bytes[5] = Endianness::BIG.0;
     let header = ElfHeader::try_from(&bytes[..]).unwrap();
-    assert!(matches!(header.validate(), Err(ElfError::NotLsb)));
+    assert!(matches!(header.validate(), Err(ElfError::NotLittleEndian)));
 
     let mut bytes = elf_header_bytes();
-    bytes[4] = ElfClass::CLASS32.0;
+    bytes[4] = ElfClass::ELF32.0;
     let header = ElfHeader::try_from(&bytes[..]).unwrap();
     assert!(matches!(header.validate(), Err(ElfError::Not64Bit)));
 
@@ -85,16 +85,16 @@ fn ident_helpers_and_numeric_conversions() {
     assert!(ident.is_elf());
 
     let mut ident = ElfIdent([0u8; 16]);
-    ident.set_class(ElfClass::CLASS64);
-    ident.set_data(Endianness::LSB);
+    ident.set_class(ElfClass::ELF64);
+    ident.set_endianness(Endianness::LITTLE);
     ident.set_os_abi(3u8.into());
     ident.set_abi_version(7);
-    ident.set_n_index(15);
-    assert_eq!(ident.class(), ElfClass::CLASS64);
-    assert_eq!(ident.data(), Endianness::LSB);
+    ident.set_pad_end(15);
+    assert_eq!(ident.class(), ElfClass::ELF64);
+    assert_eq!(ident.endianness(), Endianness::LITTLE);
     assert_eq!(u8::from(ident.os_abi()), 3);
     assert_eq!(ident.pad_start(), 0);
-    assert_eq!(ident.n_index(), 15);
+    assert_eq!(ident.pad_end(), 15);
 
     assert_eq!(u16::from(ElfType::EXEC), 2);
     assert_eq!(ElfMachine::from(0x00F3u16), ElfMachine::RISCV);
@@ -113,11 +113,11 @@ fn program_header_parse_and_flags() {
 
     let header = ProgramHeader::try_from(&bytes[..]).expect("program header should parse");
     assert_eq!(size_of::<ProgramHeader>(), 56);
-    assert_eq!(header.r#type, ProgramType::LOAD);
+    assert_eq!(header.program_type, ProgramType::LOAD);
     assert_eq!(header.offset, 0x1000);
     assert_eq!(header.virtual_addr, 0x0040_0000);
     assert_eq!(header.file_size, 0x200);
-    assert_eq!(header.mem_size, 0x300);
+    assert_eq!(header.memory_size, 0x300);
     assert_eq!(header.align, 0x1000);
 
     assert!(header.flags.read());

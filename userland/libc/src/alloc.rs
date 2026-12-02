@@ -34,12 +34,12 @@ const HEADER_SIZE: usize = size_of::<BlockHeader>();
 const _: () = assert!(align_of::<BlockHeader>() == ALIGN);
 
 #[repr(C, align(16))]
-struct AlignedBuf([u8; HEAP_SIZE]);
+struct AlignedBuffer([u8; HEAP_SIZE]);
 
 struct GlobalHeap {
     locked: AtomicBool,
     inner: UnsafeCell<Heap>,
-    storage: UnsafeCell<AlignedBuf>,
+    storage: UnsafeCell<AlignedBuffer>,
 }
 
 unsafe impl Sync for GlobalHeap {}
@@ -47,7 +47,7 @@ unsafe impl Sync for GlobalHeap {}
 static HEAP: GlobalHeap = GlobalHeap {
     locked: AtomicBool::new(false),
     inner: UnsafeCell::new(Heap::empty()),
-    storage: UnsafeCell::new(AlignedBuf([0; HEAP_SIZE])),
+    storage: UnsafeCell::new(AlignedBuffer([0; HEAP_SIZE])),
 };
 
 fn with_heap<R>(f: impl FnOnce(&mut Heap) -> R) -> R {
@@ -159,10 +159,10 @@ pub unsafe extern "C" fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void {
 
 /// 供 `staticlib`（`libc.a`）链接 `alloc` 时满足 Rust `#[global_allocator]` 约束。
 #[cfg(all(target_arch = "riscv64", not(test)))]
-struct LibcGlobalAlloc;
+struct LibcGlobalAllocator;
 
 #[cfg(all(target_arch = "riscv64", not(test)))]
-unsafe impl core::alloc::GlobalAlloc for LibcGlobalAlloc {
+unsafe impl core::alloc::GlobalAlloc for LibcGlobalAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         with_heap(|h| {
             h.allocate_first_fit(layout)
@@ -180,4 +180,4 @@ unsafe impl core::alloc::GlobalAlloc for LibcGlobalAlloc {
 
 #[cfg(all(target_arch = "riscv64", not(test)))]
 #[global_allocator]
-static GLOBAL_ALLOC: LibcGlobalAlloc = LibcGlobalAlloc;
+static GLOBAL_ALLOCATOR: LibcGlobalAllocator = LibcGlobalAllocator;

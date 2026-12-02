@@ -12,15 +12,15 @@ use crate::mm::alloc::FRAME_ALLOCATOR;
 
 /// 按 hart 分区的快速缓存：每个 hart 自己的一档 [`SlowCaches`]，避免锁竞争。
 #[derive(Debug)]
-pub struct CpuCache(pub PerCpu<SlowCaches, MAX_CPU>);
+pub struct CpuCaches(pub PerCpu<SlowCaches, MAX_CPUS>);
 
-/// 一整套慢速对象缓存（按对象大小分档的 `[Cache; CACHES_MAX]`）。
+/// 一整套慢速对象缓存（按对象大小分档的 `[Cache; SLUB_MAX_CACHES]`）。
 #[derive(Debug)]
-pub struct SlowCaches(pub(crate) [Cache; CACHES_MAX]);
+pub struct SlowCaches(pub(crate) [Cache; SLUB_MAX_CACHES]);
 
 /// 全局堆：包含 per-CPU 快速缓存与一把自旋锁保护的慢速缓存。
 pub struct Caches {
-    cpu_caches: CpuCache,
+    cpu_caches: CpuCaches,
     slow_caches: SpinLock<SlowCaches>,
 }
 
@@ -28,7 +28,7 @@ impl Caches {
     /// 构造：每个 hart 一份 `SlowCaches`，慢速缓存整体加锁。
     pub fn new() -> Self {
         Self {
-            cpu_caches: CpuCache(PerCpu::new(core::array::from_fn(|_| SlowCaches::new()))),
+            cpu_caches: CpuCaches(PerCpu::new(core::array::from_fn(|_| SlowCaches::new()))),
             slow_caches: SpinLock::new(SlowCaches::new()),
         }
     }
@@ -73,7 +73,7 @@ impl SlowCaches {
         if order >= SLUB_MAX_ORDER {
             return FRAME_ALLOCATOR
                 .lock()
-                .alloc_frame(1 << order)
+                .alloc_bytes(1 << order)
                 .map(|addr| addr as *mut _)
                 .unwrap_or(null_mut());
         }
@@ -91,7 +91,7 @@ impl SlowCaches {
         if order >= SLUB_MAX_ORDER {
             FRAME_ALLOCATOR
                 .lock()
-                .dealloc_frame(ptr as usize, 1 << order);
+                .dealloc_bytes(ptr as usize, 1 << order);
             true
         } else {
             let index = order - SLUB_MIN_ORDER;
@@ -114,15 +114,15 @@ pub struct SlubPage {
     page_size: usize,
     next: *mut SlubPage,
     free_list: IntrusiveList,
-    inuse: usize,
-    objects: usize,
+    in_use: usize,
+    object_count: usize,
     page_start: *mut u8,
 }
 
 /// 按对象大小分档的缓存：维护部分空闲与全满两组 slub page 链表。
 #[derive(Clone, Copy, Debug)]
 pub struct Cache {
-    objects_size: usize,
+    object_size: usize,
     partial_slubs: SlubPageList,
     full_slubs: SlubPageList,
 }
@@ -257,20 +257,20 @@ impl<'a> Iterator for SlubPageListIterMut<'a> {
 impl SlubPage {
     /// 是否已满（所有对象都被占用）。
     pub fn is_full(&self) -> bool {
-        self.inuse == self.objects
+        self.in_use == self.object_count
     }
 
     /// 是否为空（没有任何对象被占用）。
     pub fn is_empty(&self) -> bool {
-        self.inuse == 0
+        self.in_use == 0
     }
 
     /// 从 [`FRAME_ALLOCATOR`] 取一页并
     /// 初始化成对象大小为 `object_size` 的空 slub page；失败返回 `None`。
-    pub fn new<'a>(object_size: usize) -> Option<&'a mut SlubPage> {
+    pub fn try_new<'a>(object_size: usize) -> Option<&'a mut SlubPage> {
         let header_size = size_of::<SlubPage>();
 
-        let start_offset = align(header_size, object_size);
+        let start_offset = align_up(header_size, object_size);
 
         let min_page_size = start_offset + object_size;
         let mut page_size = PAGE_SIZE;
@@ -286,17 +286,17 @@ impl SlubPage {
             }
         }
 
-        let page = FRAME_ALLOCATOR.lock().alloc_frame(page_size)?;
+        let page = FRAME_ALLOCATOR.lock().alloc_bytes(page_size)?;
 
         let page_ptr = page as *mut SlubPage;
 
         unsafe {
             page_ptr.write_volatile(SlubPage {
                 page_size,
-                inuse: 0,
+                in_use: 0,
                 next: null_mut(),
                 free_list: IntrusiveList::new(),
-                objects: 0,
+                object_count: 0,
                 page_start: page as *mut u8,
             });
         }
@@ -311,34 +311,34 @@ impl SlubPage {
             count += 1;
         }
 
-        ptr.objects = count;
+        ptr.object_count = count;
         Some(ptr)
     }
 
     /// 从本页的空闲链表取出一个对象（返回其地址），无空闲时返回 `None`。
-    pub fn alloc_obj(&mut self) -> Option<usize> {
+    pub fn alloc_object(&mut self) -> Option<usize> {
         if self.free_list.is_empty() {
             None
         } else {
             self.free_list.pop().map(|p| {
-                self.inuse += 1;
+                self.in_use += 1;
                 p as usize
             })
         }
     }
 
     /// 把地址为 `ptr` 的对象归还到本页的空闲链表。
-    pub fn dealloc_obj(&mut self, ptr: usize) {
+    pub fn dealloc_object(&mut self, ptr: usize) {
         self.free_list.push(ptr as *mut usize);
-        self.inuse -= 1;
+        self.in_use -= 1;
     }
 }
 
 impl Cache {
-    /// 构造一个对象大小为 `objects_size` 的缓存（空链表）。
-    pub fn new(objects_size: usize) -> Self {
+    /// 构造一个对象大小为 `object_size` 的缓存（空链表）。
+    pub fn new(object_size: usize) -> Self {
         Self {
-            objects_size,
+            object_size,
             partial_slubs: SlubPageList::new(),
             full_slubs: SlubPageList::new(),
         }
@@ -354,7 +354,7 @@ impl Cache {
         if !self.partial_slubs.is_empty() {
             let page = self.partial_slubs.iter_mut().next()?;
 
-            let ptr = page.alloc_obj()?;
+            let ptr = page.alloc_object()?;
 
             if page.is_full() {
                 self.full_slubs.push(self.partial_slubs.pop()?);
@@ -363,9 +363,9 @@ impl Cache {
             return Some(ptr);
         }
 
-        let page = SlubPage::new(self.objects_size)?;
+        let page = SlubPage::try_new(self.object_size)?;
 
-        let ptr = page.alloc_obj()?;
+        let ptr = page.alloc_object()?;
 
         self.partial_slubs.push(page);
 
@@ -379,7 +379,7 @@ impl Cache {
         for i in self.full_slubs.iter_mut() {
             let page_start = i.page_start as usize;
             if ptr >= page_start && ptr < page_start + i.page_size {
-                i.dealloc_obj(ptr);
+                i.dealloc_object(ptr);
 
                 found_page = Some(i as *mut SlubPage);
                 break;
@@ -397,7 +397,7 @@ impl Cache {
         for i in self.partial_slubs.iter_mut() {
             let page_start = i.page_start as usize;
             if ptr >= page_start && ptr < page_start + i.page_size {
-                i.dealloc_obj(ptr);
+                i.dealloc_object(ptr);
 
                 if i.is_empty() {
                     found_page = Some(i as *mut SlubPage);
@@ -413,7 +413,7 @@ impl Cache {
             let page_size = unsafe { (*page_ptr).page_size };
             FRAME_ALLOCATOR
                 .lock()
-                .dealloc_frame(page_ptr as usize, page_size);
+                .dealloc_bytes(page_ptr as usize, page_size);
 
             return true;
         }

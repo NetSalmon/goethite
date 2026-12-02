@@ -1,6 +1,6 @@
 //! 虚拟内存与标准 I/O 字符设备。
 //!
-//! 在 [`preset::MEM`] 主设备号下注册常见虚拟字符设备，配合 [`crate::fs::device::DeviceFs`]
+//! 在 [`preset::MEMORY`] 主设备号下注册常见虚拟字符设备，配合 [`crate::fs::device::DeviceFs`]
 //! 暴露到 `/dev`：
 //!
 //! - `/dev/null`（[`NullDevice`]）：读始终返回 EOF（0 字节），写丢弃全部数据；
@@ -15,8 +15,8 @@ use goethite_config::KERNEL_OFFSET;
 use goethite_riscv64::sbi::{dbcn, legacy};
 
 use crate::device::{
-    DEVICE_MANAGER, Device, DeviceError, DeviceResult, FileType, Major, Mode,
-    desc::DeviceDesc,
+    DEVICE_MANAGER, Device, DeviceError, DeviceResult, FileType, Major, FileMode,
+    desc::DeviceDescriptor,
     driver::{self, Driver},
     preset,
 };
@@ -55,7 +55,7 @@ impl Device for StdinDevice {
     fn read(&self, buf: &mut [u8]) -> DeviceResult {
         let mut count = 0;
         for byte in buf.iter_mut() {
-            let Some(ch) = legacy::console_getchar() else {
+            let Some(ch) = legacy::console_get_char() else {
                 break;
             };
             *byte = ch;
@@ -104,10 +104,10 @@ impl Device for StderrDevice {
     }
 }
 
-/// 虚拟内存 / 标准 I/O 设备的占位驱动，负责申请 [`preset::MEM`] 主设备号。
-pub struct VirtualMemDriver;
+/// 虚拟内存 / 标准 I/O 设备的占位驱动，负责申请 [`preset::MEMORY`] 主设备号。
+pub struct VirtualMemoryDriver;
 
-impl Driver for VirtualMemDriver {
+impl Driver for VirtualMemoryDriver {
     fn name(&self) -> &'static str {
         "virtual-mem"
     }
@@ -117,21 +117,21 @@ impl Driver for VirtualMemDriver {
     }
 
     fn major(&self) -> Major {
-        Major::Static(preset::MEM)
+        Major::Static(preset::MEMORY)
     }
 
     fn file_type(&self) -> FileType {
-        FileType::CHR
+        FileType::CHAR
     }
 
-    fn probe(&self, _desc: &Arc<DeviceDesc>) -> Result<Arc<dyn Device>, DeviceError> {
+    fn probe(&self, _desc: &Arc<DeviceDescriptor>) -> Result<Arc<dyn Device>, DeviceError> {
         Err(DeviceError::Unsupported)
     }
 }
 
-fn chr_mode(read: bool, write: bool) -> Mode {
-    Mode::builder()
-        .set_file_type(FileType::CHR)
+fn char_mode(read: bool, write: bool) -> FileMode {
+    FileMode::builder()
+        .set_file_type(FileType::CHAR)
         .set_user_read(read)
         .set_user_write(write)
         .set_group_read(read)
@@ -145,23 +145,23 @@ fn chr_mode(read: bool, write: bool) -> Mode {
 ///
 /// 返回成功注册的设备数量。
 pub fn init() -> usize {
-    let driver: Arc<dyn Driver> = Arc::new(VirtualMemDriver);
+    let driver: Arc<dyn Driver> = Arc::new(VirtualMemoryDriver);
     let Ok(major) = driver::register(driver.clone()) else {
         return 0;
     };
 
-    let entries: [(&str, Arc<dyn Device>, Mode); 5] = [
-        ("null", Arc::new(NullDevice), chr_mode(true, true)),
-        ("zero", Arc::new(ZeroDevice), chr_mode(true, true)),
-        ("stdin", Arc::new(StdinDevice), chr_mode(true, false)),
-        ("stdout", Arc::new(StdoutDevice), chr_mode(false, true)),
-        ("stderr", Arc::new(StderrDevice), chr_mode(false, true)),
+    let entries: [(&str, Arc<dyn Device>, FileMode); 5] = [
+        ("null", Arc::new(NullDevice), char_mode(true, true)),
+        ("zero", Arc::new(ZeroDevice), char_mode(true, true)),
+        ("stdin", Arc::new(StdinDevice), char_mode(true, false)),
+        ("stdout", Arc::new(StdoutDevice), char_mode(false, true)),
+        ("stderr", Arc::new(StderrDevice), char_mode(false, true)),
     ];
 
     let mut mgr = DEVICE_MANAGER.write();
     let mut registered = 0;
     for (name, device, mode) in entries {
-        let desc = Arc::new(DeviceDesc::virtual_device(name));
+        let desc = Arc::new(DeviceDescriptor::virtual_device(name));
         if mgr
             .register(major, desc, device, driver.clone(), mode)
             .is_ok()

@@ -16,7 +16,7 @@
 //! 避免构造引用而引入 `core::panicking` 的远地址检查。
 use core::arch::{asm, naked_asm};
 
-use goethite_config::{_end, PAGE_SIZE, align};
+use goethite_config::{_end, PAGE_SIZE, align_up};
 use goethite_riscv64::{
     addr::{PhysicalAddr, VirtualAddr},
     registers::{
@@ -50,13 +50,13 @@ extern "C" fn _boot() {
 
 /// 建立启动页表、开启 Sv39 分页并跳转到内核入口。
 ///
-/// `hart_id` 是当前 hart 编号，`dtb_p_addr` 是设备树（DTB）的物理地址。
+/// `hart_id` 是当前 hart 编号，`dtb_paddr` 是设备树（DTB）的物理地址。
 #[unsafe(no_mangle)]
 #[unsafe(link_section = ".text.low")]
-fn _jump(hart_id: u64, dtb_p_addr: u64) {
+fn _jump(hart_id: u64, dtb_paddr: u64) {
     unsafe { asm!( "mv tp, {}", in(reg) hart_id ) };
 
-    let addr = align(_end as *const () as usize, PAGE_SIZE);
+    let addr = align_up(_end as *const () as usize, PAGE_SIZE);
     // MMU 尚未开启，`_end` 是物理地址；通过裸指针写入页表，
     // 避免构造引用而拉入 core::panicking 的远地址检查函数。
     let page_table_paddr = PhysicalAddr::from(addr);
@@ -77,7 +77,7 @@ fn _jump(hart_id: u64, dtb_p_addr: u64) {
         .set_executable(true)
         .set_writable(true)
         .set_readable(true)
-        .set_validate(true)
+        .set_valid(true)
         .build();
 
     // 1. 低地址恒等映射 (0x80000000..0xc0000000 -> 0x80000000..0xc0000000, vpn2 = 2)
@@ -85,7 +85,7 @@ fn _jump(hart_id: u64, dtb_p_addr: u64) {
     unsafe { page_table.add(va_low.vpn2()).write(pte) };
 
     // 2. 高地址内核映射 (0xffffffc080000000..0xffffffc0c0000000 -> 0x80000000..0xc0000000, vpn2 = 258)
-    let va_high = PhysicalAddr::from(0x8020_0000).as_vaddr();
+    let va_high = PhysicalAddr::from(0x8020_0000).to_virtual_addr();
     unsafe { page_table.add(va_high.vpn2()).write(pte) };
 
     let value = SatpValue::builder()
@@ -104,7 +104,7 @@ fn _jump(hart_id: u64, dtb_p_addr: u64) {
     goethite_macros::load_symbol!(let main_va: u64, __kernel_entry);
 
     Sepc::write(main_va);
-    A0::write(dtb_p_addr);
+    A0::write(dtb_paddr);
 
     unsafe { asm!("sret") };
 }

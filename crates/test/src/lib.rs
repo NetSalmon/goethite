@@ -419,7 +419,7 @@ impl<P: Platform> fmt::Write for Reporter<'_, P> {
 /// 运行多个具名测试套件并返回统计结果，不主动退出进程。
 ///
 /// 当 `filter` 为 `Some(substr)` 且非空时，仅运行套件名或测试名包含 `substr` 的用例。
-pub fn run_suites_with_filter<W: fmt::Write>(
+pub fn run_suites_to<W: fmt::Write>(
     suites: &[TestSuite],
     filter: Option<&str>,
     reporter: &mut W,
@@ -501,7 +501,7 @@ pub fn run_suites_filtered<P: Platform>(
     platform: &P,
 ) -> ! {
     let mut reporter = Reporter(platform);
-    let summary = run_suites_with_filter(suites, filter, &mut reporter);
+    let summary = run_suites_to(suites, filter, &mut reporter);
     platform.exit(if summary.is_success() { 0 } else { 1 })
 }
 

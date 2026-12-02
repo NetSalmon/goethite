@@ -21,19 +21,19 @@ use goethite_intrusive_list::IntrusiveList;
 
 /// 伙伴系统分配器：按阶（order）组织空闲页块。
 pub struct BuddyAllocator<const MAX_ORDER: usize> {
-    /// 各阶的空闲块链表；`free_list[order]` 存放大小为 `order_size(order)` 的块。
-    pub free_list: [IntrusiveList; MAX_ORDER],
+    /// 各阶的空闲块链表；`free_lists[order]` 存放大小为 `order_size(order)` 的块。
+    pub free_lists: [IntrusiveList; MAX_ORDER],
 }
 
 impl<const MAX_ORDER: usize> BuddyAllocator<MAX_ORDER> {
     /// 构造一个所有空闲链表均为空的分配器。
     pub const fn new() -> Self {
         Self {
-            free_list: [IntrusiveList::new(); MAX_ORDER],
+            free_lists: [IntrusiveList::new(); MAX_ORDER],
         }
     }
 
-    pub fn add_frame(&mut self, start: usize, end: usize) {
+    pub fn add_frames(&mut self, start: usize, end: usize) {
         let mut current = start;
         for order in (0..MAX_ORDER).rev() {
             if current >= end {
@@ -44,7 +44,7 @@ impl<const MAX_ORDER: usize> BuddyAllocator<MAX_ORDER> {
             let chunks = (end - current) / order_size;
 
             for _ in 0..chunks {
-                self.free_list[order].push(current as *mut _);
+                self.free_lists[order].push(current as *mut _);
                 current += order_size;
             }
         }
@@ -56,9 +56,9 @@ impl<const MAX_ORDER: usize> BuddyAllocator<MAX_ORDER> {
     /// 拆分并以空闲块形式挂入对应链表。内部记录的是高半区虚拟地址
     /// （`物理地址 + KERNEL_OFFSET`），故 [`alloc`](Self::alloc) 返回可直接使用的指针。
     pub fn insert(&mut self, range: Range<usize>) {
-        let start = align(range.start + KERNEL_OFFSET, 1 << (MAX_ORDER + 11));
+        let start = align_up(range.start + KERNEL_OFFSET, 1 << (MAX_ORDER + 11));
         let end = range.end + KERNEL_OFFSET;
-        self.add_frame(start, end);
+        self.add_frames(start, end);
     }
 
     /// 分配——按指定阶 `order` 返回一个空闲页块的首地址（高半区虚拟地址），若没有
@@ -66,16 +66,16 @@ impl<const MAX_ORDER: usize> BuddyAllocator<MAX_ORDER> {
     ///
     /// 若高阶级存在空闲块，会逐级对半拆分，把剩余的一半挂回低阶链表。
     pub fn alloc(&mut self, order: usize) -> Option<usize> {
-        for i in order..self.free_list.len() {
-            if self.free_list[i].is_empty() {
+        for i in order..self.free_lists.len() {
+            if self.free_lists[i].is_empty() {
                 continue;
             }
 
-            let chunk = self.free_list[i].pop()? as usize;
+            let chunk = self.free_lists[i].pop()? as usize;
 
             for idx in (order..i).rev() {
                 let left = chunk + order_size(idx);
-                self.free_list[idx].push(left as *mut _);
+                self.free_lists[idx].push(left as *mut _);
             }
 
             return Some(chunk);
@@ -92,7 +92,7 @@ impl<const MAX_ORDER: usize> BuddyAllocator<MAX_ORDER> {
 
         for i in order..MAX_ORDER {
             let buddy = buddy_address(current_ptr, current_order);
-            if self.free_list[current_order].remove(buddy) {
+            if self.free_lists[current_order].remove(buddy) {
                 current_ptr = if buddy < current_ptr {
                     buddy
                 } else {
@@ -108,23 +108,23 @@ impl<const MAX_ORDER: usize> BuddyAllocator<MAX_ORDER> {
             }
         }
 
-        self.free_list[current_order].push(current_ptr as *mut _);
+        self.free_lists[current_order].push(current_ptr as *mut _);
     }
 
     /// 按字节大小分配，自动换算为阶。
-    pub fn alloc_frame(&mut self, size: usize) -> Option<usize> {
+    pub fn alloc_bytes(&mut self, size: usize) -> Option<usize> {
         let order = size_to_order(size, MAX_ORDER);
         self.alloc(order)
     }
 
     /// 按字节大小归还，自动换算为阶。
-    pub fn dealloc_frame(&mut self, start: usize, size: usize) {
+    pub fn dealloc_bytes(&mut self, start: usize, size: usize) {
         let order = size_to_order(size, MAX_ORDER);
         self.dealloc(start, order)
     }
 }
 
-// SAFETY: `free_list` 里的节点指针只通过 `&mut self` 解引用，且访问都发生在
+// SAFETY: `free_lists` 里的节点指针只通过 `&mut self` 解引用，且访问都发生在
 // 单一线程里（由外层 `SpinLock` 串行化）。因此把分配器在已串行化的执行流之间
 // 移动是安全的，手动断言 `Send` 以便它能被放进 `SpinLock` 成为 `Sync` 的全局。
 unsafe impl<const MAX_ORDER: usize> Send for BuddyAllocator<MAX_ORDER> {}
@@ -133,10 +133,10 @@ unsafe impl<const MAX_ORDER: usize> Send for BuddyAllocator<MAX_ORDER> {}
 #[inline]
 pub fn size_to_order(size: usize, max_order: usize) -> usize {
     let n = ilog2_ceil(size);
-    if n <= PAGE_SIZE_LOG_2 {
+    if n <= PAGE_SIZE_LOG2 {
         0
     } else {
-        (n - PAGE_SIZE_LOG_2).min(max_order - 1)
+        (n - PAGE_SIZE_LOG2).min(max_order - 1)
     }
 }
 
@@ -146,8 +146,8 @@ pub fn buddy_address(base: usize, order: usize) -> usize {
     base ^ order_size(order)
 }
 
-/// 阶 `order` 对应的块大小（字节）：`1 << order << PAGE_SIZE_LOG_2`。
+/// 阶 `order` 对应的块大小（字节）：`1 << order << PAGE_SIZE_LOG2`。
 #[inline]
 pub fn order_size(order: usize) -> usize {
-    1 << order << PAGE_SIZE_LOG_2
+    1 << order << PAGE_SIZE_LOG2
 }

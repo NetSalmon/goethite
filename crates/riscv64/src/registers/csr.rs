@@ -123,7 +123,7 @@ use core::arch::asm;
 #[allow(unused)]
 pub trait Csr {
     /// 返回该 CSR 的特权级。
-    fn mode() -> Mode;
+    fn mode() -> PrivilegeMode;
     /// 返回该 CSR 的架构编号。
     fn number() -> u16;
 }
@@ -131,7 +131,7 @@ pub trait Csr {
 /// CSR 所属的 RISC-V 特权级。
 #[allow(unused)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mode {
+pub enum PrivilegeMode {
     /// 机器模式（M）。
     Machine,
     /// 监管者模式（S）。
@@ -152,7 +152,7 @@ macro_rules! csr {
         pub struct $name;
 
         impl Csr for $name {
-            fn mode() -> Mode {
+            fn mode() -> PrivilegeMode {
                 $mode
             }
 
@@ -227,140 +227,140 @@ macro_rules! csr {
 }
 
 // ─── Floating-Point CSRs (U-mode accessible) ────────────────────────
-csr!(#0x001, fflags - Mode::User => rw);
-csr!(#0x002, frm - Mode::User => rw);
-csr!(#0x003, fcsr - Mode::User => rw);
+csr!(#0x001, fflags - PrivilegeMode::User => rw);
+csr!(#0x002, frm - PrivilegeMode::User => rw);
+csr!(#0x003, fcsr - PrivilegeMode::User => rw);
 
 // ─── User Trap Setup ─────────────────────────────────────────────────
-csr!(#0x000, ustatus - Mode::User => rw);
-csr!(#0x004, uie - Mode::User => rw);
-csr!(#0x005, utvec - Mode::User => rw);
+csr!(#0x000, ustatus - PrivilegeMode::User => rw);
+csr!(#0x004, uie - PrivilegeMode::User => rw);
+csr!(#0x005, utvec - PrivilegeMode::User => rw);
 
 // ─── User Trap Handling ──────────────────────────────────────────────
-csr!(#0x040, uscratch - Mode::User => rw);
-csr!(#0x041, uepc - Mode::User => rw);
-csr!(#0x042, ucause - Mode::User => rw);
-csr!(#0x043, utval - Mode::User => rw);
-csr!(#0x044, uip - Mode::User => rw);
+csr!(#0x040, uscratch - PrivilegeMode::User => rw);
+csr!(#0x041, uepc - PrivilegeMode::User => rw);
+csr!(#0x042, ucause - PrivilegeMode::User => rw);
+csr!(#0x043, utval - PrivilegeMode::User => rw);
+csr!(#0x044, uip - PrivilegeMode::User => rw);
 
 // ─── User Counter/Timers ─────────────────────────────────────────────
-csr!(#0xC00, cycle - Mode::User => r);
-csr!(#0xC01, time - Mode::User => r);
-csr!(#0xC02, instret - Mode::User => r);
+csr!(#0xC00, cycle - PrivilegeMode::User => r);
+csr!(#0xC01, time - PrivilegeMode::User => r);
+csr!(#0xC02, instret - PrivilegeMode::User => r);
 
 // ─── Supervisor Trap Setup ───────────────────────────────────────────
-csr!(#0x100, sstatus - Mode::Supervisor => rw);
-csr!(#0x102, sedeleg - Mode::Supervisor => rw);
-csr!(#0x103, sideleg - Mode::Supervisor => rw);
-csr!(#0x104, sie - Mode::Supervisor => rw);
-csr!(#0x105, stvec - Mode::Supervisor => rw);
-csr!(#0x106, scounteren - Mode::Supervisor => rw);
+csr!(#0x100, sstatus - PrivilegeMode::Supervisor => rw);
+csr!(#0x102, sedeleg - PrivilegeMode::Supervisor => rw);
+csr!(#0x103, sideleg - PrivilegeMode::Supervisor => rw);
+csr!(#0x104, sie - PrivilegeMode::Supervisor => rw);
+csr!(#0x105, stvec - PrivilegeMode::Supervisor => rw);
+csr!(#0x106, scounteren - PrivilegeMode::Supervisor => rw);
 
 // ─── Supervisor Trap Handling ────────────────────────────────────────
-csr!(#0x140, sscratch - Mode::Supervisor => rw);
-csr!(#0x141, sepc - Mode::Supervisor => rw);
-csr!(#0x142, scause - Mode::Supervisor => rw);
-csr!(#0x143, stval - Mode::Supervisor => rw);
-csr!(#0x144, sip - Mode::Supervisor => rw);
+csr!(#0x140, sscratch - PrivilegeMode::Supervisor => rw);
+csr!(#0x141, sepc - PrivilegeMode::Supervisor => rw);
+csr!(#0x142, scause - PrivilegeMode::Supervisor => rw);
+csr!(#0x143, stval - PrivilegeMode::Supervisor => rw);
+csr!(#0x144, sip - PrivilegeMode::Supervisor => rw);
 
 // ─── Supervisor Protection and Translation ───────────────────────────
-csr!(#0x180, satp - Mode::Supervisor => rw);
+csr!(#0x180, satp - PrivilegeMode::Supervisor => rw);
 
 // ─── Supervisor Counter Overflow ─────────────────────────────────────
-csr!(#0xDA0, scountovf - Mode::Supervisor => r);
+csr!(#0xDA0, scountovf - PrivilegeMode::Supervisor => r);
 
 // ─── Supervisor Timer (Sstc) ─────────────────────────────────────────
-csr!(#0x14D, stimecmp - Mode::Supervisor => rw);
+csr!(#0x14D, stimecmp - PrivilegeMode::Supervisor => rw);
 
 // ─── Machine Information ─────────────────────────────────────────────
-csr!(#0xF11, mvendorid - Mode::Machine => r);
-csr!(#0xF12, marchid - Mode::Machine => r);
-csr!(#0xF13, mimpid - Mode::Machine => r);
-csr!(#0xF14, mhartid - Mode::Machine => r);
-csr!(#0xF15, mconfigptr - Mode::Machine => r);
+csr!(#0xF11, mvendorid - PrivilegeMode::Machine => r);
+csr!(#0xF12, marchid - PrivilegeMode::Machine => r);
+csr!(#0xF13, mimpid - PrivilegeMode::Machine => r);
+csr!(#0xF14, mhartid - PrivilegeMode::Machine => r);
+csr!(#0xF15, mconfigptr - PrivilegeMode::Machine => r);
 
 // ─── Machine Trap Setup ──────────────────────────────────────────────
-csr!(#0x300, mstatus - Mode::Machine => rw);
-csr!(#0x301, misa - Mode::Machine => rw);
-csr!(#0x302, medeleg - Mode::Machine => rw);
-csr!(#0x303, mideleg - Mode::Machine => rw);
-csr!(#0x304, mie - Mode::Machine => rw);
-csr!(#0x305, mtvec - Mode::Machine => rw);
-csr!(#0x306, mcounteren - Mode::Machine => rw);
-csr!(#0x310, mstatush - Mode::Machine => rw);
-csr!(#0x320, mcountinhibit - Mode::Machine => rw);
+csr!(#0x300, mstatus - PrivilegeMode::Machine => rw);
+csr!(#0x301, misa - PrivilegeMode::Machine => rw);
+csr!(#0x302, medeleg - PrivilegeMode::Machine => rw);
+csr!(#0x303, mideleg - PrivilegeMode::Machine => rw);
+csr!(#0x304, mie - PrivilegeMode::Machine => rw);
+csr!(#0x305, mtvec - PrivilegeMode::Machine => rw);
+csr!(#0x306, mcounteren - PrivilegeMode::Machine => rw);
+csr!(#0x310, mstatush - PrivilegeMode::Machine => rw);
+csr!(#0x320, mcountinhibit - PrivilegeMode::Machine => rw);
 
 // ─── Machine Trap Handling ───────────────────────────────────────────
-csr!(#0x340, mscratch - Mode::Machine => rw);
-csr!(#0x341, mepc - Mode::Machine => rw);
-csr!(#0x342, mcause - Mode::Machine => rw);
-csr!(#0x343, mtval - Mode::Machine => rw);
-csr!(#0x344, mip - Mode::Machine => rw);
-csr!(#0x34A, mtinst - Mode::Machine => rw);
-csr!(#0x34B, mtval2 - Mode::Machine => rw);
+csr!(#0x340, mscratch - PrivilegeMode::Machine => rw);
+csr!(#0x341, mepc - PrivilegeMode::Machine => rw);
+csr!(#0x342, mcause - PrivilegeMode::Machine => rw);
+csr!(#0x343, mtval - PrivilegeMode::Machine => rw);
+csr!(#0x344, mip - PrivilegeMode::Machine => rw);
+csr!(#0x34A, mtinst - PrivilegeMode::Machine => rw);
+csr!(#0x34B, mtval2 - PrivilegeMode::Machine => rw);
 
 // ─── Machine Configuration ───────────────────────────────────────────
-csr!(#0x30A, menvcfg - Mode::Machine => rw);
-csr!(#0x747, mseccfg - Mode::Machine => rw);
+csr!(#0x30A, menvcfg - PrivilegeMode::Machine => rw);
+csr!(#0x747, mseccfg - PrivilegeMode::Machine => rw);
 
 // ─── Machine Debug / Trigger ─────────────────────────────────────────
-csr!(#0x7A0, tselect - Mode::Machine => rw);
-csr!(#0x7A1, tdata1 - Mode::Machine => rw);
-csr!(#0x7A2, tdata2 - Mode::Machine => rw);
-csr!(#0x7A3, tdata3 - Mode::Machine => rw);
-csr!(#0x7A8, mcontext - Mode::Machine => rw);
+csr!(#0x7A0, tselect - PrivilegeMode::Machine => rw);
+csr!(#0x7A1, tdata1 - PrivilegeMode::Machine => rw);
+csr!(#0x7A2, tdata2 - PrivilegeMode::Machine => rw);
+csr!(#0x7A3, tdata3 - PrivilegeMode::Machine => rw);
+csr!(#0x7A8, mcontext - PrivilegeMode::Machine => rw);
 
 // ─── Machine Counter/Timers ──────────────────────────────────────────
-csr!(#0xB00, mcycle - Mode::Machine => rw);
-csr!(#0xB02, minstret - Mode::Machine => rw);
+csr!(#0xB00, mcycle - PrivilegeMode::Machine => rw);
+csr!(#0xB02, minstret - PrivilegeMode::Machine => rw);
 
 // ─── Machine Performance Monitors ────────────────────────────────────
-csr!(#0x323, mhpmevent3 - Mode::Machine => rw);
-csr!(#0x324, mhpmevent4 - Mode::Machine => rw);
-csr!(#0x325, mhpmevent5 - Mode::Machine => rw);
-csr!(#0x326, mhpmevent6 - Mode::Machine => rw);
-csr!(#0x327, mhpmevent7 - Mode::Machine => rw);
-csr!(#0x328, mhpmevent8 - Mode::Machine => rw);
-csr!(#0x329, mhpmevent9 - Mode::Machine => rw);
-csr!(#0x32A, mhpmevent10 - Mode::Machine => rw);
-csr!(#0x32B, mhpmevent11 - Mode::Machine => rw);
-csr!(#0x32C, mhpmevent12 - Mode::Machine => rw);
-csr!(#0x32D, mhpmevent13 - Mode::Machine => rw);
-csr!(#0x32E, mhpmevent14 - Mode::Machine => rw);
-csr!(#0x32F, mhpmevent15 - Mode::Machine => rw);
-csr!(#0x330, mhpmevent16 - Mode::Machine => rw);
-csr!(#0x331, mhpmevent17 - Mode::Machine => rw);
-csr!(#0x332, mhpmevent18 - Mode::Machine => rw);
-csr!(#0x333, mhpmevent19 - Mode::Machine => rw);
-csr!(#0x334, mhpmevent20 - Mode::Machine => rw);
-csr!(#0x335, mhpmevent21 - Mode::Machine => rw);
-csr!(#0x336, mhpmevent22 - Mode::Machine => rw);
-csr!(#0x337, mhpmevent23 - Mode::Machine => rw);
-csr!(#0x338, mhpmevent24 - Mode::Machine => rw);
-csr!(#0x339, mhpmevent25 - Mode::Machine => rw);
-csr!(#0x33A, mhpmevent26 - Mode::Machine => rw);
-csr!(#0x33B, mhpmevent27 - Mode::Machine => rw);
-csr!(#0x33C, mhpmevent28 - Mode::Machine => rw);
-csr!(#0x33D, mhpmevent29 - Mode::Machine => rw);
-csr!(#0x33E, mhpmevent30 - Mode::Machine => rw);
-csr!(#0x33F, mhpmevent31 - Mode::Machine => rw);
+csr!(#0x323, mhpmevent3 - PrivilegeMode::Machine => rw);
+csr!(#0x324, mhpmevent4 - PrivilegeMode::Machine => rw);
+csr!(#0x325, mhpmevent5 - PrivilegeMode::Machine => rw);
+csr!(#0x326, mhpmevent6 - PrivilegeMode::Machine => rw);
+csr!(#0x327, mhpmevent7 - PrivilegeMode::Machine => rw);
+csr!(#0x328, mhpmevent8 - PrivilegeMode::Machine => rw);
+csr!(#0x329, mhpmevent9 - PrivilegeMode::Machine => rw);
+csr!(#0x32A, mhpmevent10 - PrivilegeMode::Machine => rw);
+csr!(#0x32B, mhpmevent11 - PrivilegeMode::Machine => rw);
+csr!(#0x32C, mhpmevent12 - PrivilegeMode::Machine => rw);
+csr!(#0x32D, mhpmevent13 - PrivilegeMode::Machine => rw);
+csr!(#0x32E, mhpmevent14 - PrivilegeMode::Machine => rw);
+csr!(#0x32F, mhpmevent15 - PrivilegeMode::Machine => rw);
+csr!(#0x330, mhpmevent16 - PrivilegeMode::Machine => rw);
+csr!(#0x331, mhpmevent17 - PrivilegeMode::Machine => rw);
+csr!(#0x332, mhpmevent18 - PrivilegeMode::Machine => rw);
+csr!(#0x333, mhpmevent19 - PrivilegeMode::Machine => rw);
+csr!(#0x334, mhpmevent20 - PrivilegeMode::Machine => rw);
+csr!(#0x335, mhpmevent21 - PrivilegeMode::Machine => rw);
+csr!(#0x336, mhpmevent22 - PrivilegeMode::Machine => rw);
+csr!(#0x337, mhpmevent23 - PrivilegeMode::Machine => rw);
+csr!(#0x338, mhpmevent24 - PrivilegeMode::Machine => rw);
+csr!(#0x339, mhpmevent25 - PrivilegeMode::Machine => rw);
+csr!(#0x33A, mhpmevent26 - PrivilegeMode::Machine => rw);
+csr!(#0x33B, mhpmevent27 - PrivilegeMode::Machine => rw);
+csr!(#0x33C, mhpmevent28 - PrivilegeMode::Machine => rw);
+csr!(#0x33D, mhpmevent29 - PrivilegeMode::Machine => rw);
+csr!(#0x33E, mhpmevent30 - PrivilegeMode::Machine => rw);
+csr!(#0x33F, mhpmevent31 - PrivilegeMode::Machine => rw);
 
 // ─── Physical Memory Protection ──────────────────────────────────────
-csr!(#0x3A0, pmpcfg0 - Mode::Machine => rw);
-csr!(#0x3A2, pmpcfg2 - Mode::Machine => rw);
-csr!(#0x3B0, pmpaddr0 - Mode::Machine => rw);
-csr!(#0x3B1, pmpaddr1 - Mode::Machine => rw);
-csr!(#0x3B2, pmpaddr2 - Mode::Machine => rw);
-csr!(#0x3B3, pmpaddr3 - Mode::Machine => rw);
-csr!(#0x3B4, pmpaddr4 - Mode::Machine => rw);
-csr!(#0x3B5, pmpaddr5 - Mode::Machine => rw);
-csr!(#0x3B6, pmpaddr6 - Mode::Machine => rw);
-csr!(#0x3B7, pmpaddr7 - Mode::Machine => rw);
-csr!(#0x3B8, pmpaddr8 - Mode::Machine => rw);
-csr!(#0x3B9, pmpaddr9 - Mode::Machine => rw);
-csr!(#0x3BA, pmpaddr10 - Mode::Machine => rw);
-csr!(#0x3BB, pmpaddr11 - Mode::Machine => rw);
-csr!(#0x3BC, pmpaddr12 - Mode::Machine => rw);
-csr!(#0x3BD, pmpaddr13 - Mode::Machine => rw);
-csr!(#0x3BE, pmpaddr14 - Mode::Machine => rw);
-csr!(#0x3BF, pmpaddr15 - Mode::Machine => rw);
+csr!(#0x3A0, pmpcfg0 - PrivilegeMode::Machine => rw);
+csr!(#0x3A2, pmpcfg2 - PrivilegeMode::Machine => rw);
+csr!(#0x3B0, pmpaddr0 - PrivilegeMode::Machine => rw);
+csr!(#0x3B1, pmpaddr1 - PrivilegeMode::Machine => rw);
+csr!(#0x3B2, pmpaddr2 - PrivilegeMode::Machine => rw);
+csr!(#0x3B3, pmpaddr3 - PrivilegeMode::Machine => rw);
+csr!(#0x3B4, pmpaddr4 - PrivilegeMode::Machine => rw);
+csr!(#0x3B5, pmpaddr5 - PrivilegeMode::Machine => rw);
+csr!(#0x3B6, pmpaddr6 - PrivilegeMode::Machine => rw);
+csr!(#0x3B7, pmpaddr7 - PrivilegeMode::Machine => rw);
+csr!(#0x3B8, pmpaddr8 - PrivilegeMode::Machine => rw);
+csr!(#0x3B9, pmpaddr9 - PrivilegeMode::Machine => rw);
+csr!(#0x3BA, pmpaddr10 - PrivilegeMode::Machine => rw);
+csr!(#0x3BB, pmpaddr11 - PrivilegeMode::Machine => rw);
+csr!(#0x3BC, pmpaddr12 - PrivilegeMode::Machine => rw);
+csr!(#0x3BD, pmpaddr13 - PrivilegeMode::Machine => rw);
+csr!(#0x3BE, pmpaddr14 - PrivilegeMode::Machine => rw);
+csr!(#0x3BF, pmpaddr15 - PrivilegeMode::Machine => rw);

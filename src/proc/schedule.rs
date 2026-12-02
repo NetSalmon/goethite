@@ -28,11 +28,11 @@ impl Scheduler {
         }
     }
 
-    pub fn next(&mut self) -> TaskId {
-        self.try_next().expect("scheduler: no runnable task")
+    pub fn next_runnable(&mut self) -> TaskId {
+        self.try_next_runnable().expect("scheduler: no runnable task")
     }
 
-    pub fn try_next(&mut self) -> Option<TaskId> {
+    pub fn try_next_runnable(&mut self) -> Option<TaskId> {
         let tid = self.runnable.pop_front()?;
         self.runnable.push_back(tid);
         Some(tid)
@@ -43,8 +43,8 @@ impl Scheduler {
             return;
         };
 
-        let was_runnable = task.status.runnable();
-        let now_runnable = new_status.runnable();
+        let was_runnable = task.status.is_runnable();
+        let now_runnable = new_status.is_runnable();
         task.status = new_status;
 
         match (was_runnable, now_runnable) {
@@ -56,7 +56,7 @@ impl Scheduler {
 
     pub fn insert_task(&mut self, task: Task) {
         let tid = task.task_id;
-        if task.status.runnable() {
+        if task.status.is_runnable() {
             self.runnable.push_back(tid);
         }
         self.tasks.insert(tid, task);
@@ -116,7 +116,7 @@ impl Scheduler {
             .lock()
             .entry(task.task_group_id)
             .or_insert_with(Stack::new)
-            .stack_top() as u64;
+            .top() as u64;
 
         Sscratch::write(kernel_stack_top);
         Stvec::write(__user_trap_entry as *const () as u64);
@@ -131,7 +131,7 @@ impl Scheduler {
 
     pub fn run(&mut self) {
         loop {
-            let tid = self.next();
+            let tid = self.next_runnable();
             self.restore(tid);
         }
     }
@@ -151,7 +151,7 @@ impl Scheduler {
             .lock()
             .entry(tgid)
             .or_insert_with(Stack::new)
-            .stack_top() as u64;
+            .top() as u64;
 
         Sscratch::write(kernel_stack_top);
         Stvec::write(__user_trap_entry as *const () as u64);
@@ -164,7 +164,7 @@ impl Scheduler {
     pub fn run_global() -> ! {
         let tid = {
             let mut sched = SCHEDULER.lock();
-            sched.try_next()
+            sched.try_next_runnable()
         };
 
         let Some(tid) = tid else {

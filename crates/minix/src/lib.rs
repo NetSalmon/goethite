@@ -3,7 +3,7 @@
 //! MINIX V1 文件系统驱动。
 //!
 //! 从 virtio-blk 块设备读写 MINIX V1 文件系统：超级块（[`DiskSuperBlock`]）、
-//! 磁盘 inode（[`DiskInode`]）与目录项（[`DirEntryRaw`]）；inode/zone 位图
+//! 磁盘 inode（[`DiskInode`]）与目录项（[`RawDirEntry`]）；inode/zone 位图
 //! 用 [`BitmapView`] 零拷贝维护，支持按路径查找、顺序读写文件、创建文件，
 //! 以及分配/释放 inode 与数据块。
 //!
@@ -35,14 +35,14 @@ use goethite_fs::{
     device::{BlockDevice, IoResult},
     error::{FsError, FsResult},
     path::{Path, PathBuf},
-    types::{FileType, Mode},
+    types::{FileType, FileMode},
     vfs::{
         DirEntry as VfsDirEntry, File as VfsFile, FileSystem, OpenFlags, Stat,
         file_ops::{FileOps, Whence},
     },
 };
 use goethite_sync::rwlock::{RwLock, RwLockReadGuard, RwLockWriteGuard};
-pub use types::{DirEntryRaw, DiskInode, DiskSuperBlock, MinixFsMagic};
+pub use types::{RawDirEntry, DiskInode, DiskSuperBlock, MinixFsMagic};
 
 /// MINIX V1 文件系统：超级块元数据 + 底层块设备的共享句柄。
 ///
@@ -50,7 +50,7 @@ pub use types::{DirEntryRaw, DiskInode, DiskSuperBlock, MinixFsMagic};
 /// 因此 `MinixFs` 可被多个打开的 [`File`] 共享（为未来的 fd 表 / VFS 铺路），
 /// 不需要独占设备引用。
 pub struct MinixFs<T> {
-    pub(crate) superblock: DiskSuperBlock,
+    pub(crate) super_block: DiskSuperBlock,
     device: Arc<RwLock<T>>,
 }
 
@@ -71,11 +71,11 @@ impl<T> MinixFs<T> {
         dev.read_bytes_at(SUPERBLOCK_OFFSET, &mut buffer)?;
 
         // SAFETY: `read_unaligned` 不要求对齐，可安全读取 u8 缓冲中的结构体。
-        let superblock = unsafe { (buffer.as_ptr() as *const DiskSuperBlock).read_unaligned() };
+        let super_block = unsafe { (buffer.as_ptr() as *const DiskSuperBlock).read_unaligned() };
 
-        if superblock.magic == MinixFsMagic::V1_14 || superblock.magic == MinixFsMagic::V1_30 {
+        if super_block.magic == MinixFsMagic::V1_14 || super_block.magic == MinixFsMagic::V1_30 {
             Ok(Some(Self {
-                superblock,
+                super_block,
                 device: device.clone(),
             }))
         } else {
@@ -84,12 +84,20 @@ impl<T> MinixFs<T> {
     }
 
     /// 获取底层块设备的临时排他访问（内部使用）。
-    pub(crate) fn lock(&self) -> RwLockWriteGuard<'_, T> {
+    pub(crate) fn write_lock(&self) -> RwLockWriteGuard<'_, T> {
         self.device.write()
     }
 
     pub(crate) fn read_lock(&self) -> RwLockReadGuard<'_, T> {
         self.device.read()
+    }
+
+    /// 底层块设备的设备号（若底层设备提供）。
+    pub fn device_id(&self) -> Option<u64>
+    where
+        T: BlockDevice,
+    {
+        self.device.read().device_id()
     }
 
     pub fn read_inode(&self, ino: u16, device: &T) -> IoResult<DiskInode>
@@ -100,7 +108,7 @@ impl<T> MinixFs<T> {
 
         let mut buffer = vec![0u8; size_of::<DiskInode>()];
 
-        device.read_bytes_at(self.superblock.inode_table_offset() + offset, &mut buffer)?;
+        device.read_bytes_at(self.super_block.inode_table_offset() + offset, &mut buffer)?;
 
         let inode: DiskInode = unsafe { (buffer.as_ptr() as *const DiskInode).read_unaligned() };
 
@@ -134,7 +142,7 @@ impl<T> MinixFs<T> {
         let mut zones = Vec::new();
 
         // zone[0..7]：7 个直接数据块。
-        for &zone in &inode.zone[..7] {
+        for &zone in &inode.zones[..7] {
             if zone == 0 {
                 return Ok(zones);
             }
@@ -142,12 +150,12 @@ impl<T> MinixFs<T> {
         }
 
         // zone[7]：一级间接块，里面存放数据块号。
-        for zone in self.zone_table(device, inode.zone[7])? {
+        for zone in self.zone_table(device, inode.zones[7])? {
             zones.push(zone);
         }
 
         // zone[8]：二级间接块，里面存放“一级间接块”的块号。
-        for indirect_zone in self.zone_table(device, inode.zone[8])? {
+        for indirect_zone in self.zone_table(device, inode.zones[8])? {
             for zone in self.zone_table(device, indirect_zone)? {
                 zones.push(zone);
             }
@@ -161,7 +169,7 @@ impl<T> MinixFs<T> {
     where
         T: BlockDevice,
     {
-        let mut buffer = vec![0u8; self.superblock.zone_size()];
+        let mut buffer = vec![0u8; self.super_block.zone_size()];
         self.read_zone_into(device, zone, &mut buffer)?;
         out.extend_from_slice(&buffer);
         Ok(())
@@ -172,7 +180,7 @@ impl<T> MinixFs<T> {
     where
         T: BlockDevice,
     {
-        let zone_size = self.superblock.zone_size();
+        let zone_size = self.super_block.zone_size();
         debug_assert!(out.len() <= zone_size);
         device.read_bytes_at(zone as usize * zone_size, out)?;
         Ok(())
@@ -199,7 +207,7 @@ impl<T> MinixFs<T> {
     where
         T: BlockDevice,
     {
-        let zone_size = self.superblock.zone_size();
+        let zone_size = self.super_block.zone_size();
         let mut buffer = vec![0u8; zone_size];
         device.read_bytes_at(zone as usize * zone_size, &mut buffer)?;
 
@@ -216,7 +224,7 @@ impl<T> MinixFs<T> {
     where
         T: BlockDevice,
     {
-        let zone_size = self.superblock.zone_size();
+        let zone_size = self.super_block.zone_size();
         debug_assert_eq!(table.len(), zone_size / size_of::<u16>());
 
         // SAFETY: u16 数组与字节切片长度一致；块号按小端写在盘上（riscv 为小端）。
@@ -232,7 +240,7 @@ impl<T> MinixFs<T> {
         T: BlockDevice,
     {
         let offset =
-            self.superblock.inode_table_offset() + (ino - 1) as usize * size_of::<DiskInode>();
+            self.super_block.inode_table_offset() + (ino - 1) as usize * size_of::<DiskInode>();
 
         // SAFETY: `DiskInode` 是 `#[repr(C)]` 的纯数据（无 padding），按原样写盘，
         // 与读取路径 `read_unaligned` 对称。
@@ -251,7 +259,7 @@ impl<T> MinixFs<T> {
     where
         T: BlockDevice,
     {
-        let zone_size = self.superblock.zone_size();
+        let zone_size = self.super_block.zone_size();
         debug_assert!(data.len() <= zone_size);
         device.write_bytes_at(zone as usize * zone_size, data)?;
         Ok(())
@@ -285,7 +293,7 @@ impl<T> MinixFs<T> {
 
         let result = {
             let bits = bits.min(words * (usize::BITS as usize));
-            let mut map = BitmapView::new_with_capacity(buffer.as_mut_slice(), bits);
+            let mut map = BitmapView::with_bits(buffer.as_mut_slice(), bits);
             f(&mut map)
         };
 
@@ -307,13 +315,13 @@ impl<T> MinixFs<T> {
     where
         T: BlockDevice,
     {
-        let zone_size = self.superblock.zone_size();
-        let map_bytes = self.superblock.imap_blocks as usize * zone_size;
+        let zone_size = self.super_block.zone_size();
+        let map_bytes = self.super_block.inode_bitmap_blocks as usize * zone_size;
         self.with_bitmap(
             device,
             2 * zone_size,
             map_bytes,
-            self.superblock.ninodes as usize + 1,
+            self.super_block.inode_count as usize + 1,
             |map| map.alloc_from(1).map(|bit| bit as u16),
         )
     }
@@ -323,16 +331,16 @@ impl<T> MinixFs<T> {
     where
         T: BlockDevice,
     {
-        if ino == 0 || ino > self.superblock.ninodes {
+        if ino == 0 || ino > self.super_block.inode_count {
             return Ok(());
         }
-        let zone_size = self.superblock.zone_size();
-        let map_bytes = self.superblock.imap_blocks as usize * zone_size;
+        let zone_size = self.super_block.zone_size();
+        let map_bytes = self.super_block.inode_bitmap_blocks as usize * zone_size;
         self.with_bitmap(
             device,
             2 * zone_size,
             map_bytes,
-            self.superblock.ninodes as usize + 1,
+            self.super_block.inode_count as usize + 1,
             |map| {
                 let _ = map.clear(ino as usize);
             },
@@ -348,11 +356,11 @@ impl<T> MinixFs<T> {
     where
         T: BlockDevice,
     {
-        let zone_size = self.superblock.zone_size();
-        let map_offset = (2 + self.superblock.imap_blocks as usize) * zone_size;
-        let map_bytes = self.superblock.zmap_blocks as usize * zone_size;
-        let first = self.superblock.first_data_zone as usize;
-        let bits = self.superblock.nzones as usize - first + 1;
+        let zone_size = self.super_block.zone_size();
+        let map_offset = (2 + self.super_block.inode_bitmap_blocks as usize) * zone_size;
+        let map_bytes = self.super_block.zone_bitmap_blocks as usize * zone_size;
+        let first = self.super_block.first_data_zone as usize;
+        let bits = self.super_block.zone_count as usize - first + 1;
         self.with_bitmap(device, map_offset, map_bytes, bits, |map| {
             map.alloc_from(1).map(|bit| (bit + first - 1) as u16)
         })
@@ -363,14 +371,14 @@ impl<T> MinixFs<T> {
     where
         T: BlockDevice,
     {
-        let first = self.superblock.first_data_zone;
-        if zone < first || zone >= self.superblock.nzones {
+        let first = self.super_block.first_data_zone;
+        if zone < first || zone >= self.super_block.zone_count {
             return Ok(());
         }
-        let zone_size = self.superblock.zone_size();
-        let map_offset = (2 + self.superblock.imap_blocks as usize) * zone_size;
-        let map_bytes = self.superblock.zmap_blocks as usize * zone_size;
-        let bits = self.superblock.nzones as usize - first as usize + 1;
+        let zone_size = self.super_block.zone_size();
+        let map_offset = (2 + self.super_block.inode_bitmap_blocks as usize) * zone_size;
+        let map_bytes = self.super_block.zone_bitmap_blocks as usize * zone_size;
+        let bits = self.super_block.zone_count as usize - first as usize + 1;
         self.with_bitmap(device, map_offset, map_bytes, bits, |map| {
             let bit = zone as usize - first as usize + 1;
             let _ = map.clear(bit);
@@ -381,7 +389,7 @@ impl<T> MinixFs<T> {
 impl<T> fmt::Debug for MinixFs<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("MinixFs")
-            .field("superblock", &self.superblock)
+            .field("super_block", &self.super_block)
             .finish()
     }
 }
@@ -404,7 +412,7 @@ impl<T> FileSystem for MinixVfs<T>
 where
     T: BlockDevice + 'static,
 {
-    fn open(&self, path: &Path, flags: OpenFlags, _mode: Mode) -> FsResult<VfsFile> {
+    fn open(&self, path: &Path, flags: OpenFlags, _mode: FileMode) -> FsResult<VfsFile> {
         let file = self
             .fs
             .open(path)
@@ -433,17 +441,18 @@ where
             .map_err(FsError::from)?
             .ok_or(FsError::NotFound)?;
         Ok(Stat {
-            ino: file.ino() as u64,
+            device_id: 0,
+            inode_id: file.ino() as u64,
             mode: file.mode(),
             size: file.size() as u64,
-            nlinks: 1,
-            mtime: 0,
+            link_count: 1,
+            modified_time: 0,
             uid: 0,
             gid: 0,
         })
     }
 
-    fn mkdir(&self, _: &Path, _: Mode) -> FsResult<()> {
+    fn create_dir(&self, _: &Path, _: FileMode) -> FsResult<()> {
         Err(FsError::Unsupported)
     }
 
@@ -451,7 +460,7 @@ where
         Err(FsError::Unsupported)
     }
 
-    fn rmdir(&self, _: &Path) -> FsResult<()> {
+    fn remove_dir(&self, _: &Path) -> FsResult<()> {
         Err(FsError::Unsupported)
     }
 
@@ -467,7 +476,7 @@ where
         Err(FsError::Unsupported)
     }
 
-    fn readlink(&self, _: &Path) -> FsResult<PathBuf> {
+    fn read_link(&self, _: &Path) -> FsResult<PathBuf> {
         Err(FsError::Unsupported)
     }
 
@@ -477,6 +486,10 @@ where
 
     fn fs_type(&self) -> &str {
         "minix"
+    }
+
+    fn device_id(&self) -> Option<u64> {
+        self.fs.device_id()
     }
 }
 
@@ -517,21 +530,21 @@ where
         let current = current as i64;
         let size = file.size() as i64;
         let new = match whence {
-            Whence::SEEK_SET => offset,
-            Whence::SEEK_CUR => current.saturating_add(offset),
-            Whence::SEEK_END => size.saturating_add(offset),
-            _ => return Err(FsError::Invalid),
+            Whence::START => offset,
+            Whence::CURRENT => current.saturating_add(offset),
+            Whence::END => size.saturating_add(offset),
+            _ => return Err(FsError::InvalidArgument),
         };
         if new < 0 {
-            return Err(FsError::Invalid);
+            return Err(FsError::InvalidArgument);
         }
         Ok(new)
     }
 
     fn read_dir(&self) -> FsResult<Option<VfsDirEntry>> {
         let file = self.open()?;
-        if file.mode().file_type() != FileType::DIR {
-            return Err(FsError::NotDir);
+        if file.mode().file_type() != FileType::DIRECTORY {
+            return Err(FsError::NotDirectory);
         }
         let dev = self.fs.read_lock();
         let dir_inode = self
@@ -551,7 +564,7 @@ where
             .read_inode(entry.ino, &*dev)
             .map_err(FsError::from)?;
         Ok(Some(VfsDirEntry {
-            ino: entry.ino as u64,
+            inode_id: entry.ino as u64,
             name: entry.name.clone(),
             file_type: inode.mode.file_type(),
         }))

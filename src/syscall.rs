@@ -4,25 +4,38 @@ use alloc::{
     sync::Arc,
     vec::Vec,
 };
-use core::{arch::asm, ptr::slice_from_raw_parts, ptr::slice_from_raw_parts_mut, str};
+use core::{
+    arch::asm,
+    ptr::{slice_from_raw_parts, slice_from_raw_parts_mut},
+    str,
+};
 
-use goethite_abi::{Fd, ForkFlags, PosixErrno, RebootCommand, SysResult, Syscall, SyscallOps, REBOOT_MAGIC1, REBOOT_MAGIC2};
+use goethite_abi::{
+    Fd, ForkFlags, ID_UNCHANGED, IpcFlags, IpcControlCommand, MessageFlags, MessageQueueStat, PosixErrno, REBOOT_MAGIC1,
+    REBOOT_MAGIC2, RebootCommand, SyscallResult, Syscall, SyscallOps,
+};
 use goethite_fs::{
     error::FsError,
     path::Path,
-    types::Mode,
+    types::{AccessRequest, FileType, FileMode},
     vfs::{FileSystem, OpenFlags},
 };
-use goethite_riscv64::registers::Registers;
-use goethite_riscv64::sbi::srst::{ResetReason, ResetType};
+use goethite_riscv64::{
+    registers::Registers,
+    sbi::srst::{ResetReason, ResetType},
+};
 use goethite_sync::SpinLock;
 
 use crate::{
-    fs::{FileDesc, VFS},
+    fs::{FileDescriptor, VFS},
+    ipc::message::{MAX_MESSAGE_SIZE, Message, MessageId, MessageQueueCommand, MessageQueueAttrs},
     mm::stack::Stack,
     proc::{
-        CURRENT_TASK, Task, TaskId, TaskStatus, alloc_tgid, alloc_tid, exec::load_task_image,
-        free_tgid, free_tid, schedule::SCHEDULER,
+        CURRENT_TASK, Task, TaskId, TaskStatus, alloc_task_group_id, alloc_task_id,
+        credential::{Credential, Gid, Uid},
+        exec::load_task_image,
+        dealloc_task_group_id, dealloc_task_id,
+        schedule::SCHEDULER,
     },
 };
 
@@ -51,22 +64,108 @@ impl Drop for UserAccessGuard {
     }
 }
 
-fn fs_err_to_errno(err: FsError) -> PosixErrno {
+fn fs_error_to_errno(err: FsError) -> PosixErrno {
     PosixErrno::from(err.errno() as i64)
 }
 
-fn current_tid() -> SysResult<TaskId> {
+fn current_task_id() -> SyscallResult<TaskId> {
     (*CURRENT_TASK.current()).ok_or(PosixErrno::ESRCH)
 }
 
-fn get_fd(fd: usize) -> SysResult<FileDesc> {
-    let tid = current_tid()?;
+fn current_credential() -> SyscallResult<Credential> {
+    let tid = current_task_id()?;
+    let sched = SCHEDULER.lock();
+    let task = sched.task(tid).ok_or(PosixErrno::ESRCH)?;
+    Ok(task.credential)
+}
+
+/// 按 POSIX 进程级语义更新当前任务所属线程组（同 `tgid`）的全部任务凭据。
+fn update_credential(f: impl FnOnce(&mut Credential) -> SyscallResult<()>) -> SyscallResult<()> {
+    let tid = current_task_id()?;
+    let mut sched = SCHEDULER.lock();
+    let (tgid, mut cred) = {
+        let task = sched.task(tid).ok_or(PosixErrno::ESRCH)?;
+        (task.task_group_id, task.credential)
+    };
+    f(&mut cred)?;
+    for task in sched.tasks.values_mut() {
+        if task.task_group_id == tgid {
+            task.credential = cred;
+        }
+    }
+    Ok(())
+}
+
+#[inline]
+fn parse_optional_uid(raw: u32) -> Option<Uid> {
+    (raw != ID_UNCHANGED).then_some(Uid(raw))
+}
+
+#[inline]
+fn parse_optional_gid(raw: u32) -> Option<Gid> {
+    (raw != ID_UNCHANGED).then_some(Gid(raw))
+}
+
+/// 词法规范化绝对路径为分量切片（跳过 `.`，回退 `..`）。
+fn normalize_components(path: &str) -> SyscallResult<Vec<&str>> {
+    if !path.starts_with('/') {
+        return Err(PosixErrno::EINVAL);
+    }
+    let mut parts = Vec::new();
+    for seg in path.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            name => parts.push(name),
+        }
+    }
+    Ok(parts)
+}
+
+fn join_components(parts: &[&str]) -> String {
+    if parts.is_empty() {
+        return String::from("/");
+    }
+    let mut out = String::new();
+    for part in parts {
+        out.push('/');
+        out.push_str(part);
+    }
+    out
+}
+
+/// 校验路径所有祖先目录的遍历（`x`）权限。
+fn check_ancestors_exec(components: &[&str], cred: &Credential) -> SyscallResult<()> {
+    if cred.is_root() || components.is_empty() {
+        return Ok(());
+    }
+    for depth in 0..components.len() {
+        let prefix = join_components(&components[..depth]);
+        let stat = VFS.stat(&Path::new(&prefix)).map_err(fs_error_to_errno)?;
+        if stat.mode.file_type() != FileType::DIRECTORY {
+            return Err(PosixErrno::ENOTDIR);
+        }
+        if !stat.check_access(
+            cred.effective_uid.0,
+            cred.effective_gid.0,
+            AccessRequest::EXECUTE,
+        ) {
+            return Err(PosixErrno::EACCES);
+        }
+    }
+    Ok(())
+}
+
+fn open_file(fd: usize) -> SyscallResult<FileDescriptor> {
+    let tid = current_task_id()?;
     let sched = SCHEDULER.lock();
     let task = sched.task(tid).ok_or(PosixErrno::ESRCH)?;
     task.fd(fd).ok_or(PosixErrno::EBADF)
 }
 
-fn encode_result<T>(result: SysResult<T>, ok_val: impl FnOnce(T) -> i64) -> u64 {
+fn encode_result<T>(result: SyscallResult<T>, ok_val: impl FnOnce(T) -> i64) -> u64 {
     match result {
         Ok(v) => ok_val(v) as u64,
         Err(errno) => (-i64::from(errno)) as u64,
@@ -76,61 +175,114 @@ fn encode_result<T>(result: SysResult<T>, ok_val: impl FnOnce(T) -> i64) -> u64 
 pub struct SyscallHandler;
 
 impl SyscallOps for SyscallHandler {
-    fn open(path: &str, flags: u32, mode: u16) -> SysResult<Fd> {
-        let file =
-            FileDesc::open(path, OpenFlags::from(flags), Mode::from(mode)).map_err(fs_err_to_errno)?;
-        let tid = current_tid()?;
+    fn open(path: &str, flags: u32, mode: u16) -> SyscallResult<Fd> {
+        let cred = current_credential()?;
+        let open_flags = OpenFlags::from(flags);
+        let components = normalize_components(path)?;
+        check_ancestors_exec(&components, &cred)?;
+
+        match VFS.stat(&Path::new(path)) {
+            Ok(stat) => {
+                if open_flags.create() && open_flags.exclusive() {
+                    return Err(PosixErrno::EEXIST);
+                }
+                let req = AccessRequest {
+                    read: open_flags.can_read(),
+                    write: open_flags.can_write() || open_flags.truncate(),
+                    execute: false,
+                };
+                if !stat.check_access(cred.effective_uid.0, cred.effective_gid.0, req) {
+                    return Err(PosixErrno::EACCES);
+                }
+            }
+            Err(FsError::NotFound) => {
+                if !open_flags.create() {
+                    return Err(PosixErrno::ENOENT);
+                }
+                let parent = join_components(&components[..components.len().saturating_sub(1)]);
+                let pstat = VFS.stat(&Path::new(&parent)).map_err(fs_error_to_errno)?;
+                if !pstat.check_access(
+                    cred.effective_uid.0,
+                    cred.effective_gid.0,
+                    AccessRequest::WRITE_EXECUTE,
+                ) {
+                    return Err(PosixErrno::EACCES);
+                }
+            }
+            Err(err) => return Err(fs_error_to_errno(err)),
+        }
+
+        let file = FileDescriptor::open(path, open_flags, FileMode::from(mode)).map_err(fs_error_to_errno)?;
+        let tid = current_task_id()?;
         let sched = SCHEDULER.lock();
         let task = sched.task(tid).ok_or(PosixErrno::ESRCH)?;
         Ok(task.alloc_fd(file))
     }
 
-    fn close(fd: usize) -> SysResult<()> {
-        let tid = current_tid()?;
+    fn close(fd: usize) -> SyscallResult<()> {
+        let tid = current_task_id()?;
         let mut sched = SCHEDULER.lock();
         let task = sched.task_mut(tid).ok_or(PosixErrno::ESRCH)?;
         task.close_fd(fd).ok_or(PosixErrno::EBADF)?;
         Ok(())
     }
 
-    fn read(fd: usize, buf: &mut [u8]) -> SysResult<usize> {
-        let file = get_fd(fd)?;
-        file.read(buf).map_err(fs_err_to_errno)
+    fn read(fd: usize, buf: &mut [u8]) -> SyscallResult<usize> {
+        let file = open_file(fd)?;
+        if !file.flags().can_read() {
+            return Err(PosixErrno::EBADF);
+        }
+        file.read(buf).map_err(fs_error_to_errno)
     }
 
-    fn write(fd: usize, buf: &[u8]) -> SysResult<usize> {
-        let file = get_fd(fd)?;
-        file.write(buf).map_err(fs_err_to_errno)
+    fn write(fd: usize, buf: &[u8]) -> SyscallResult<usize> {
+        let file = open_file(fd)?;
+        if !file.flags().can_write() {
+            return Err(PosixErrno::EBADF);
+        }
+        file.write(buf).map_err(fs_error_to_errno)
     }
 
-    fn stat(fd: usize) -> SysResult<i32> {
-        let file = get_fd(fd)?;
-        file.stat().map_err(fs_err_to_errno)?;
+    fn stat(fd: usize) -> SyscallResult<i32> {
+        let file = open_file(fd)?;
+        file.stat().map_err(fs_error_to_errno)?;
         Ok(0)
     }
 
-    fn file_stat(path: &str) -> SysResult<i32> {
-        VFS.stat(&Path::new(path)).map_err(fs_err_to_errno)?;
+    fn file_stat(path: &str) -> SyscallResult<i32> {
+        let cred = current_credential()?;
+        let components = normalize_components(path)?;
+        check_ancestors_exec(&components, &cred)?;
+        VFS.stat(&Path::new(path)).map_err(fs_error_to_errno)?;
         Ok(0)
     }
 
-    fn fork(flags: ForkFlags, user_sp: usize, entry: usize, arg: usize) -> SysResult<usize> {
+    fn fork(flags: ForkFlags, user_sp: usize, entry: usize, arg: usize) -> SyscallResult<usize> {
         // 同一线程组（share_tgid）必须共享同一虚拟地址空间（share_vm）。
         if flags.share_tgid() && !flags.share_vm() {
             return Err(PosixErrno::EINVAL);
         }
 
-        let parent_tid = current_tid()?;
-        let (parent_tgid, parent_vm, parent_fds, parent_stack, parent_priority, parent_context) = {
+        let parent_tid = current_task_id()?;
+        let (
+            parent_tgid,
+            parent_vm,
+            parent_fds,
+            parent_stack,
+            parent_priority,
+            parent_context,
+            parent_cred,
+        ) = {
             let sched = SCHEDULER.lock();
             let parent = sched.task(parent_tid).ok_or(PosixErrno::ESRCH)?;
             (
                 parent.task_group_id,
                 Arc::clone(&parent.memory_set),
-                Arc::clone(&parent.file_desc),
+                Arc::clone(&parent.files),
                 parent.stack.clone(),
                 parent.priority,
                 parent.context.clone(),
+                parent.credential.clone(),
             )
         };
 
@@ -139,7 +291,7 @@ impl SyscallOps for SyscallHandler {
             let tgid = if flags.share_tgid() {
                 parent_tgid
             } else {
-                alloc_tgid().ok_or(PosixErrno::EAGAIN)?
+                alloc_task_group_id().ok_or(PosixErrno::EAGAIN)?
             };
             (parent_vm, tgid, !flags.share_tgid())
         } else {
@@ -147,14 +299,14 @@ impl SyscallOps for SyscallHandler {
                 .lock()
                 .fork_cow()
                 .map_err(|_| PosixErrno::ENOMEM)?;
-            let tgid = cow_ms.tgid;
+            let tgid = cow_ms.task_group_id;
             (Arc::new(SpinLock::new(cow_ms)), tgid, false)
         };
 
         // 2. 分配子任务 tid。
-        let Some(child_tid) = alloc_tid(child_tgid) else {
+        let Some(child_tid) = alloc_task_id(child_tgid) else {
             if allocated_new_tgid {
-                free_tgid(child_tgid);
+                dealloc_task_group_id(child_tgid);
             }
             return Err(PosixErrno::EAGAIN);
         };
@@ -194,18 +346,35 @@ impl SyscallOps for SyscallHandler {
             children: Vec::new(),
             memory_set: child_vm,
             status: TaskStatus::Ready,
-            file_desc: child_fds,
+            files: child_fds,
             priority: parent_priority,
             stack: child_stack,
             context: child_context,
+            credential: parent_cred,
         };
 
         SCHEDULER.lock().insert_task(child_task);
         Ok(child_tid.0)
     }
 
-    fn execve(path: &str, args: &[&str], env: &[(&str, &str)]) -> SysResult<i32> {
-        let tid = current_tid()?;
+    fn execve(path: &str, args: &[&str], env: &[(&str, &str)]) -> SyscallResult<i32> {
+        let tid = current_task_id()?;
+        let cred = current_credential()?;
+        let components = normalize_components(path)?;
+        check_ancestors_exec(&components, &cred)?;
+
+        let stat = VFS.stat(&Path::new(path)).map_err(fs_error_to_errno)?;
+        if stat.mode.file_type() != FileType::REGULAR {
+            return Err(PosixErrno::EACCES);
+        }
+        if !stat.check_access(
+            cred.effective_uid.0,
+            cred.effective_gid.0,
+            AccessRequest::EXECUTE,
+        ) {
+            return Err(PosixErrno::EACCES);
+        }
+
         let argv: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
         let mut envp = BTreeMap::new();
         for &(k, v) in env {
@@ -232,12 +401,16 @@ impl SyscallOps for SyscallHandler {
         let mut sched = SCHEDULER.lock();
         let task = sched.task_mut(tid).ok_or(PosixErrno::ESRCH)?;
         task.context = new_ctx;
+        task.credential.apply_exec(stat.mode, stat.uid, stat.gid);
         Ok(0)
     }
 
-    fn read_dir(fd: usize, buf: &mut [u8]) -> SysResult<usize> {
-        let file = get_fd(fd)?;
-        let Some(entry) = file.read_dir().map_err(fs_err_to_errno)? else {
+    fn read_dir(fd: usize, buf: &mut [u8]) -> SyscallResult<usize> {
+        let file = open_file(fd)?;
+        if !file.flags().can_read() {
+            return Err(PosixErrno::EBADF);
+        }
+        let Some(entry) = file.read_dir().map_err(fs_error_to_errno)? else {
             return Ok(0);
         };
         let bytes = entry.name.as_bytes();
@@ -246,56 +419,73 @@ impl SyscallOps for SyscallHandler {
         Ok(n)
     }
 
-    fn exit(_code: i32) -> SysResult<()> {
-        let tid = current_tid()?;
+    fn exit(_code: i32) -> SyscallResult<()> {
+        let tid = current_task_id()?;
         SCHEDULER.lock().change_status(tid, TaskStatus::Zombie);
         Ok(())
     }
 
-    fn wait(target_tid: usize) -> SysResult<usize> {
-        let self_tid = current_tid()?;
+    fn wait(target_tid: usize) -> SyscallResult<usize> {
+        let self_tid = current_task_id()?;
         let mut sched = SCHEDULER.lock();
+        let caller_cred = sched.task(self_tid).ok_or(PosixErrno::ESRCH)?.credential;
 
         let zombie_tid = if target_tid != 0 {
+            if target_tid == self_tid.0 {
+                return Err(PosixErrno::ECHILD);
+            }
             let tid = TaskId(target_tid);
             match sched.task(tid) {
                 None => return Err(PosixErrno::ECHILD),
+                Some(t) if !caller_cred.can_access_task(&t.credential) => {
+                    return Err(PosixErrno::EPERM);
+                }
                 Some(t) if matches!(t.status, TaskStatus::Zombie) => Some(tid),
                 Some(_) => None,
             }
         } else {
             sched
                 .tasks()
-                .find(|t| t.task_id != self_tid && matches!(t.status, TaskStatus::Zombie))
+                .find(|t| {
+                    t.task_id != self_tid
+                        && caller_cred.can_access_task(&t.credential)
+                        && matches!(t.status, TaskStatus::Zombie)
+                })
                 .map(|t| t.task_id)
         };
 
         if let Some(ztid) = zombie_tid {
             sched.remove_task(ztid);
             drop(sched);
-            free_tid(ztid);
+            dealloc_task_id(ztid);
             Ok(ztid.0)
         } else {
             Err(PosixErrno::EAGAIN)
         }
     }
 
-    fn yield_now() -> SysResult<()> {
+    fn yield_now() -> SyscallResult<()> {
         Ok(())
     }
 
-    fn reboot(magic1: u32, magic2: u32, command: RebootCommand) -> SysResult<()> {
+    fn reboot(magic1: u32, magic2: u32, command: RebootCommand) -> SyscallResult<()> {
+        if !current_credential()?.is_root() {
+            return Err(PosixErrno::EPERM);
+        }
         if magic1 == REBOOT_MAGIC1 && magic2 == REBOOT_MAGIC2 {
             match command {
-                RebootCommand::SHUTDOWN => {
-                    goethite_riscv64::sbi::srst::system_reset(ResetType::SHUTDOWN, ResetReason::NONE)
-                }
-                RebootCommand::COLD_REBOOT => {
-                    goethite_riscv64::sbi::srst::system_reset(ResetType::COLD_REBOOT, ResetReason::NONE)
-                }
-                RebootCommand::WARM_REBOOT => {
-                    goethite_riscv64::sbi::srst::system_reset(ResetType::WARM_REBOOT, ResetReason::NONE)
-                }
+                RebootCommand::SHUTDOWN => goethite_riscv64::sbi::srst::system_reset(
+                    ResetType::SHUTDOWN,
+                    ResetReason::NONE,
+                ),
+                RebootCommand::COLD_REBOOT => goethite_riscv64::sbi::srst::system_reset(
+                    ResetType::COLD_REBOOT,
+                    ResetReason::NONE,
+                ),
+                RebootCommand::WARM_REBOOT => goethite_riscv64::sbi::srst::system_reset(
+                    ResetType::WARM_REBOOT,
+                    ResetReason::NONE,
+                ),
                 _ => {
                     return Err(PosixErrno::EINVAL);
                 }
@@ -305,6 +495,121 @@ impl SyscallOps for SyscallHandler {
             Ok(())
         } else {
             Err(PosixErrno::EINVAL)
+        }
+    }
+
+    fn uid() -> SyscallResult<u32> {
+        Ok(current_credential()?.uid.0)
+    }
+
+    fn effective_uid() -> SyscallResult<u32> {
+        Ok(current_credential()?.effective_uid.0)
+    }
+
+    fn gid() -> SyscallResult<u32> {
+        Ok(current_credential()?.gid.0)
+    }
+
+    fn effective_gid() -> SyscallResult<u32> {
+        Ok(current_credential()?.effective_gid.0)
+    }
+
+    fn set_uid(uid: u32) -> SyscallResult<()> {
+        update_credential(|cred| cred.set_uid(Uid(uid)))
+    }
+
+    fn set_effective_uid(euid: u32) -> SyscallResult<()> {
+        update_credential(|cred| cred.set_effective_uid(Uid(euid)))
+    }
+
+    fn set_gid(gid: u32) -> SyscallResult<()> {
+        update_credential(|cred| cred.set_gid(Gid(gid)))
+    }
+
+    fn set_effective_gid(egid: u32) -> SyscallResult<()> {
+        update_credential(|cred| cred.set_effective_gid(Gid(egid)))
+    }
+
+    fn set_re_uid(ruid: u32, euid: u32) -> SyscallResult<()> {
+        update_credential(|cred| cred.set_re_uid(parse_optional_uid(ruid), parse_optional_uid(euid)))
+    }
+
+    fn set_re_gid(rgid: u32, egid: u32) -> SyscallResult<()> {
+        update_credential(|cred| cred.set_re_gid(parse_optional_gid(rgid), parse_optional_gid(egid)))
+    }
+
+    fn set_res_uid(ruid: u32, euid: u32, suid: u32) -> SyscallResult<()> {
+        update_credential(|cred| {
+            cred.set_res_uid(
+                parse_optional_uid(ruid),
+                parse_optional_uid(euid),
+                parse_optional_uid(suid),
+            )
+        })
+    }
+
+    fn set_res_gid(rgid: u32, egid: u32, sgid: u32) -> SyscallResult<()> {
+        update_credential(|cred| {
+            cred.set_res_gid(
+                parse_optional_gid(rgid),
+                parse_optional_gid(egid),
+                parse_optional_gid(sgid),
+            )
+        })
+    }
+
+    fn res_uid() -> SyscallResult<(u32, u32, u32)> {
+        let cred = current_credential()?;
+        Ok((cred.uid.0, cred.effective_uid.0, cred.saved_uid.0))
+    }
+
+    fn res_gid() -> SyscallResult<(u32, u32, u32)> {
+        let cred = current_credential()?;
+        Ok((cred.gid.0, cred.effective_gid.0, cred.saved_gid.0))
+    }
+
+    fn message_queue_get(key: usize, flags: IpcFlags) -> SyscallResult<usize> {
+        crate::ipc::message::open_queue(key, flags).map(MessageId::into_usize)
+    }
+
+    fn message_queue_send(msqid: usize, msgtyp: i64, payload: &[u8], flags: MessageFlags) -> SyscallResult<()> {
+        let message = Message::new(msgtyp, payload.to_vec())?;
+        crate::ipc::message::send_message(MessageId(msqid), message, flags)
+    }
+
+    fn message_queue_recv(
+        msqid: usize,
+        buf: &mut [u8],
+        msgtyp: i64,
+        flags: MessageFlags,
+    ) -> SyscallResult<(i64, usize)> {
+        let msg = crate::ipc::message::receive_message(MessageId(msqid), buf.len(), msgtyp, flags)?;
+        let len = msg.payload.len();
+        buf[..len].copy_from_slice(&msg.payload);
+        Ok((msg.message_type, len))
+    }
+
+    fn message_queue_ctl(msqid: usize, cmd: IpcControlCommand, buf: Option<&mut MessageQueueStat>) -> SyscallResult<()> {
+        match cmd {
+            IpcControlCommand::STAT => {
+                let ds = buf.ok_or(PosixErrno::EFAULT)?;
+                if let Some(stat) = crate::ipc::message::control_queue(MessageId(msqid), MessageQueueCommand::Stat)?
+                {
+                    *ds = stat;
+                }
+                Ok(())
+            }
+            IpcControlCommand::SET => {
+                let ds = buf.ok_or(PosixErrno::EFAULT)?;
+                let attr = MessageQueueAttrs::from(&*ds);
+                crate::ipc::message::control_queue(MessageId(msqid), MessageQueueCommand::Set(attr))?;
+                Ok(())
+            }
+            IpcControlCommand::REMOVE_ID => {
+                crate::ipc::message::control_queue(MessageId(msqid), MessageQueueCommand::Remove)?;
+                Ok(())
+            }
+            _ => Err(PosixErrno::EINVAL),
         }
     }
 }
@@ -322,7 +627,7 @@ pub enum SyscallOutcome {
 }
 
 /// 根据用户态寄存器 `a0..a7` 分发系统调用。
-pub fn syscall_handler(regs: &Registers) -> SyscallOutcome {
+pub fn handle_syscall(regs: &Registers) -> SyscallOutcome {
     match Syscall::from(regs.a7) {
         Syscall::OPEN => {
             if regs.a0 == 0 && regs.a1 != 0 {
@@ -338,17 +643,17 @@ pub fn syscall_handler(regs: &Registers) -> SyscallOutcome {
                 |fd| fd as i64,
             ))
         }
-        Syscall::CLOSE => {
-            SyscallOutcome::Return(encode_result(SyscallHandler::close(regs.a0 as usize), |_| 0))
-        }
+        Syscall::CLOSE => SyscallOutcome::Return(encode_result(
+            SyscallHandler::close(regs.a0 as usize),
+            |_| 0,
+        )),
         Syscall::READ => {
             if regs.a1 == 0 && regs.a2 != 0 {
                 return SyscallOutcome::Return((-i64::from(PosixErrno::EFAULT)) as u64);
             }
             let _sum = UserAccessGuard::enter();
-            let buf = unsafe {
-                &mut *slice_from_raw_parts_mut(regs.a1 as *mut u8, regs.a2 as usize)
-            };
+            let buf =
+                unsafe { &mut *slice_from_raw_parts_mut(regs.a1 as *mut u8, regs.a2 as usize) };
             SyscallOutcome::Return(encode_result(
                 SyscallHandler::read(regs.a0 as usize, buf),
                 |n| n as i64,
@@ -446,9 +751,8 @@ pub fn syscall_handler(regs: &Registers) -> SyscallOutcome {
                 return SyscallOutcome::Return((-i64::from(PosixErrno::EFAULT)) as u64);
             }
             let _sum = UserAccessGuard::enter();
-            let buf = unsafe {
-                &mut *slice_from_raw_parts_mut(regs.a1 as *mut u8, regs.a2 as usize)
-            };
+            let buf =
+                unsafe { &mut *slice_from_raw_parts_mut(regs.a1 as *mut u8, regs.a2 as usize) };
             SyscallOutcome::Return(encode_result(
                 SyscallHandler::read_dir(regs.a0 as usize, buf),
                 |n| n as i64,
@@ -475,6 +779,174 @@ pub fn syscall_handler(regs: &Registers) -> SyscallOutcome {
             ),
             |_| 0,
         )),
+        Syscall::GET_UID => {
+            SyscallOutcome::Return(encode_result(SyscallHandler::uid(), |v| v as i64))
+        }
+        Syscall::GET_EUID => {
+            SyscallOutcome::Return(encode_result(SyscallHandler::effective_uid(), |v| v as i64))
+        }
+        Syscall::GET_GID => {
+            SyscallOutcome::Return(encode_result(SyscallHandler::gid(), |v| v as i64))
+        }
+        Syscall::GET_EGID => {
+            SyscallOutcome::Return(encode_result(SyscallHandler::effective_gid(), |v| v as i64))
+        }
+        Syscall::SET_UID => {
+            SyscallOutcome::Return(encode_result(SyscallHandler::set_uid(regs.a0 as u32), |_| 0))
+        }
+        Syscall::SET_EUID => SyscallOutcome::Return(encode_result(
+            SyscallHandler::set_effective_uid(regs.a0 as u32),
+            |_| 0,
+        )),
+        Syscall::SET_GID => {
+            SyscallOutcome::Return(encode_result(SyscallHandler::set_gid(regs.a0 as u32), |_| 0))
+        }
+        Syscall::SET_EGID => SyscallOutcome::Return(encode_result(
+            SyscallHandler::set_effective_gid(regs.a0 as u32),
+            |_| 0,
+        )),
+        Syscall::SET_RE_UID => SyscallOutcome::Return(encode_result(
+            SyscallHandler::set_re_uid(regs.a0 as u32, regs.a1 as u32),
+            |_| 0,
+        )),
+        Syscall::SET_RE_GID => SyscallOutcome::Return(encode_result(
+            SyscallHandler::set_re_gid(regs.a0 as u32, regs.a1 as u32),
+            |_| 0,
+        )),
+        Syscall::SET_RES_UID => SyscallOutcome::Return(encode_result(
+            SyscallHandler::set_res_uid(regs.a0 as u32, regs.a1 as u32, regs.a2 as u32),
+            |_| 0,
+        )),
+        Syscall::SET_RES_GID => SyscallOutcome::Return(encode_result(
+            SyscallHandler::set_res_gid(regs.a0 as u32, regs.a1 as u32, regs.a2 as u32),
+            |_| 0,
+        )),
+        Syscall::GET_RES_UID => {
+            if regs.a0 == 0 || regs.a1 == 0 || regs.a2 == 0 {
+                return SyscallOutcome::Return((-i64::from(PosixErrno::EFAULT)) as u64);
+            }
+            match SyscallHandler::res_uid() {
+                Ok((r, e, s)) => {
+                    let _sum = UserAccessGuard::enter();
+                    unsafe {
+                        *(regs.a0 as *mut u32) = r;
+                        *(regs.a1 as *mut u32) = e;
+                        *(regs.a2 as *mut u32) = s;
+                    }
+                    SyscallOutcome::Return(0)
+                }
+                Err(errno) => SyscallOutcome::Return((-i64::from(errno)) as u64),
+            }
+        }
+        Syscall::GET_RES_GID => {
+            if regs.a0 == 0 || regs.a1 == 0 || regs.a2 == 0 {
+                return SyscallOutcome::Return((-i64::from(PosixErrno::EFAULT)) as u64);
+            }
+            match SyscallHandler::res_gid() {
+                Ok((r, e, s)) => {
+                    let _sum = UserAccessGuard::enter();
+                    unsafe {
+                        *(regs.a0 as *mut u32) = r;
+                        *(regs.a1 as *mut u32) = e;
+                        *(regs.a2 as *mut u32) = s;
+                    }
+                    SyscallOutcome::Return(0)
+                }
+                Err(errno) => SyscallOutcome::Return((-i64::from(errno)) as u64),
+            }
+        }
+        Syscall::MSG_GET => SyscallOutcome::Return(encode_result(
+            SyscallHandler::message_queue_get(regs.a0 as usize, IpcFlags::from(regs.a1 as u32)),
+            |id| id as i64,
+        )),
+        Syscall::MSG_SEND => {
+            let len = regs.a3 as usize;
+            if regs.a2 == 0 && len != 0 {
+                return SyscallOutcome::Return((-i64::from(PosixErrno::EFAULT)) as u64);
+            }
+            if len > MAX_MESSAGE_SIZE {
+                return SyscallOutcome::Return((-i64::from(PosixErrno::EINVAL)) as u64);
+            }
+            let payload = if len == 0 {
+                Vec::new()
+            } else {
+                let _sum = UserAccessGuard::enter();
+                let user_slice = unsafe { &*slice_from_raw_parts(regs.a2 as *const u8, len) };
+                user_slice.to_vec()
+            };
+            SyscallOutcome::Return(encode_result(
+                SyscallHandler::message_queue_send(
+                    regs.a0 as usize,
+                    regs.a1 as i64,
+                    &payload,
+                    MessageFlags::from(regs.a4 as u32),
+                ),
+                |_| 0,
+            ))
+        }
+        Syscall::MSG_RECV => {
+            let max_size = regs.a2 as usize;
+            if regs.a1 == 0 && max_size != 0 {
+                return SyscallOutcome::Return((-i64::from(PosixErrno::EFAULT)) as u64);
+            }
+            match crate::ipc::message::receive_message(
+                MessageId(regs.a0 as usize),
+                max_size,
+                regs.a3 as i64,
+                MessageFlags::from(regs.a4 as u32),
+            ) {
+                Ok(msg) => {
+                    let len = msg.payload.len();
+                    let _sum = UserAccessGuard::enter();
+                    if len != 0 {
+                        let user_buf =
+                            unsafe { &mut *slice_from_raw_parts_mut(regs.a1 as *mut u8, len) };
+                        user_buf.copy_from_slice(&msg.payload);
+                    }
+                    if regs.a5 != 0 {
+                        unsafe {
+                            *(regs.a5 as *mut i64) = msg.message_type;
+                        }
+                    }
+                    SyscallOutcome::Return(len as u64)
+                }
+                Err(errno) => SyscallOutcome::Return((-i64::from(errno)) as u64),
+            }
+        }
+        Syscall::MSG_CTL => {
+            let cmd = IpcControlCommand::from(regs.a1 as u32);
+            let res = match cmd {
+                IpcControlCommand::STAT => {
+                    if regs.a2 == 0 {
+                        Err(PosixErrno::EFAULT)
+                    } else {
+                        let mut ds = MessageQueueStat::default();
+                        let r = SyscallHandler::message_queue_ctl(regs.a0 as usize, cmd, Some(&mut ds));
+                        if r.is_ok() {
+                            let _sum = UserAccessGuard::enter();
+                            unsafe {
+                                *(regs.a2 as *mut MessageQueueStat) = ds;
+                            }
+                        }
+                        r
+                    }
+                }
+                IpcControlCommand::SET => {
+                    if regs.a2 == 0 {
+                        Err(PosixErrno::EFAULT)
+                    } else {
+                        let mut ds = {
+                            let _sum = UserAccessGuard::enter();
+                            unsafe { *(regs.a2 as *const MessageQueueStat) }
+                        };
+                        SyscallHandler::message_queue_ctl(regs.a0 as usize, cmd, Some(&mut ds))
+                    }
+                }
+                IpcControlCommand::REMOVE_ID => SyscallHandler::message_queue_ctl(regs.a0 as usize, cmd, None),
+                _ => Err(PosixErrno::EINVAL),
+            };
+            SyscallOutcome::Return(encode_result(res, |_| 0))
+        }
         _ => SyscallOutcome::Return((-i64::from(PosixErrno::ENOSYS)) as u64),
     }
 }

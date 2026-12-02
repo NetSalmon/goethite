@@ -14,7 +14,7 @@ use core::{
 };
 
 use goethite_config::{
-    PAGE_SIZE, RING_SIZE, VIRTIO_F_VERSION_1, VIRTIO_NET_F_MAC, VIRTIO_NET_HDR_LEGACY,
+    PAGE_SIZE, VIRTIO_RING_SIZE, VIRTIO_F_VERSION_1, VIRTIO_NET_F_MAC, VIRTIO_NET_HDR_LEGACY,
     VIRTIO_NET_HDR_MODERN, VIRTIO_VERSION_LEGACY, VIRTQ_AVAIL_F_NO_INTERRUPT,
 };
 use goethite_console::{eprintln, println};
@@ -23,12 +23,12 @@ use goethite_sync::SpinLock;
 use crate::{
     device::{
         Device, DeviceError, DeviceInfo, DeviceNaming, DeviceResult, FileType, Major,
-        desc::DeviceDesc,
+        desc::DeviceDescriptor,
         driver::Driver,
-        preset, virt_to_phys,
+        preset, virtual_to_physical,
         virtio_mmio::{
             DeviceType, VirtQueueConfig, VirtioDevice, is_device,
-            queue::{Flags, VirtQueue, VirtQueueDescriptor},
+            queue::{DescriptorFlags, VirtQueue, VirtQueueDescriptor},
         },
     },
     mm::alloc::FRAME_ALLOCATOR,
@@ -45,38 +45,38 @@ const RX_SLOTS: usize = 16;
 
 /// 单帧以太网报文的上限（不含 virtio 包头）。按更长的 modern 包头计算，保证
 /// 一页接收缓冲装得下包头加这一帧。
-pub const VIRTIO_NET_MAX_FRAME: usize = PAGE_SIZE - VIRTIO_NET_HDR_MODERN;
+pub const MAX_FRAME_SIZE: usize = PAGE_SIZE - VIRTIO_NET_HDR_MODERN;
 
-const _: () = assert!(RX_SLOTS > 0 && RX_SLOTS <= RING_SIZE);
+const _: () = assert!(RX_SLOTS > 0 && RX_SLOTS <= VIRTIO_RING_SIZE);
 
 /// virtio-net 包头。modern 布局含末尾的 `num_buffers`；legacy 只用前 10 个字节。
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct VirtioNetHdr {
+struct VirtioNetHeader {
     flags: u8,
     gso_type: u8,
-    hdr_len: u16,
+    header_len: u16,
     gso_size: u16,
-    csum_start: u16,
-    csum_offset: u16,
+    checksum_start: u16,
+    checksum_offset: u16,
     num_buffers: u16,
 }
 
-impl VirtioNetHdr {
+impl VirtioNetHeader {
     const fn zeroed() -> Self {
         Self {
             flags: 0,
             gso_type: 0,
-            hdr_len: 0,
+            header_len: 0,
             gso_size: 0,
-            csum_start: 0,
-            csum_offset: 0,
+            checksum_start: 0,
+            checksum_offset: 0,
             num_buffers: 0,
         }
     }
 }
 
-const _: () = assert!(core::mem::size_of::<VirtioNetHdr>() == VIRTIO_NET_HDR_MODERN);
+const _: () = assert!(core::mem::size_of::<VirtioNetHeader>() == VIRTIO_NET_HDR_MODERN);
 
 /// 接收队列上已经交给设备的页。
 struct RxState {
@@ -87,7 +87,7 @@ struct RxState {
 }
 
 /// 从 used 环取出一帧后的结果。
-enum Recv {
+enum ReceiveOutcome {
     /// 缓冲放不下一整帧，或设备写来的长度不合法。页需要归还接收队列。
     Reject { id: usize, page: usize },
     /// 已经把整帧拷进调用方缓冲。
@@ -100,16 +100,16 @@ pub struct VirtioNet {
     pub queues: SpinLock<Option<Vec<VirtQueue>>>,
     rx: SpinLock<RxState>,
     /// 发送时放在设备可见内存里的包头。同一时刻只有一个发送在飞。
-    tx_hdr: SpinLock<VirtioNetHdr>,
+    tx_header: SpinLock<VirtioNetHeader>,
 }
 
 impl Device for VirtioNet {
     /// 拷贝一帧以太网报文到 `buf`，返回帧长。当前没有包时返回 `0`。
     ///
     /// `buf` 短于这一帧时丢弃该帧并返回 [`DeviceError::Io`]，避免把截断的报文
-    /// 交给上层。调用方应至少准备 [`VIRTIO_NET_MAX_FRAME`] 字节。
+    /// 交给上层。调用方应至少准备 [`MAX_FRAME_SIZE`] 字节。
     fn read(&self, buf: &mut [u8]) -> DeviceResult {
-        self.recv_frame(buf)
+        self.receive_frame(buf)
     }
 
     /// 发送 `buf` 中的一帧以太网报文（驱动自己补零包头），返回帧长。
@@ -150,7 +150,7 @@ impl VirtioDevice for VirtioNet {
             return Err(DeviceError::NotReady);
         }
         for queue in queues.iter_mut() {
-            queue.as_mut().avail.flags = VIRTQ_AVAIL_F_NO_INTERRUPT;
+            queue.queue_mut().available.flags = VIRTQ_AVAIL_F_NO_INTERRUPT;
         }
         self.prime_rx(&mut queues[RX_QUEUE])
     }
@@ -170,7 +170,7 @@ impl From<DeviceInfo> for VirtioNet {
                 bufs: Vec::new(),
                 last_used: 0,
             }),
-            tx_hdr: SpinLock::new(VirtioNetHdr::zeroed()),
+            tx_header: SpinLock::new(VirtioNetHeader::zeroed()),
         }
     }
 }
@@ -189,8 +189,8 @@ impl Drop for VirtioNet {
 
 impl VirtioNet {
     /// 从设备描述探测：要求 `device_id` 为网卡。
-    pub fn from_desc(desc: &DeviceDesc) -> Option<Self> {
-        let device = DeviceInfo::from_desc(desc)?;
+    pub fn from_descriptor(desc: &DeviceDescriptor) -> Option<Self> {
+        let device = DeviceInfo::from_descriptor(desc)?;
         is_device(device, Self::DEVICE_TYPE).then(|| device.into())
     }
 
@@ -205,7 +205,7 @@ impl VirtioNet {
     }
 
     /// 当前传输下的包头长度。modern 固定带 `num_buffers`，legacy 则没有。
-    fn hdr_size(&self) -> usize {
+    fn header_size(&self) -> usize {
         let version = VirtQueueConfig {
             device: self.device(),
         }
@@ -235,7 +235,7 @@ impl VirtioNet {
                 Ok(page) => page,
                 Err(err) => {
                     for page in bufs {
-                        FRAME_ALLOCATOR.lock().dealloc_frame(page, PAGE_SIZE);
+                        FRAME_ALLOCATOR.lock().dealloc_bytes(page, PAGE_SIZE);
                     }
                     return Err(err);
                 }
@@ -254,16 +254,16 @@ impl VirtioNet {
         let bufs = core::mem::take(&mut self.rx.lock().bufs);
         self.rx.lock().last_used = 0;
         for page in bufs {
-            FRAME_ALLOCATOR.lock().dealloc_frame(page, PAGE_SIZE);
+            FRAME_ALLOCATOR.lock().dealloc_bytes(page, PAGE_SIZE);
         }
     }
 
-    fn recv_frame(&self, buf: &mut [u8]) -> Result<usize, DeviceError> {
+    fn receive_frame(&self, buf: &mut [u8]) -> Result<usize, DeviceError> {
         if buf.is_empty() {
             return Ok(0);
         }
         self.ensure_ready()?;
-        let hdr_size = self.hdr_size();
+        let header_size = self.header_size();
 
         let mut queues = self.queues().lock();
         let Some(rxq) = queues.as_mut().and_then(|queues| queues.get_mut(RX_QUEUE)) else {
@@ -271,16 +271,16 @@ impl VirtioNet {
         };
 
         let outcome = {
-            let queue = rxq.as_mut();
+            let queue = rxq.queue_mut();
             // SAFETY: used 环由设备写入，读索引必须是易失读。
-            let used_idx = unsafe { addr_of!(queue.used.idx).read_volatile() };
+            let used_idx = unsafe { addr_of!(queue.used.index).read_volatile() };
             let mut rx = self.rx.lock();
             if rx.last_used == used_idx {
                 return Ok(0);
             }
             fence(Ordering::SeqCst);
 
-            let slot = rx.last_used as usize % RING_SIZE;
+            let slot = rx.last_used as usize % VIRTIO_RING_SIZE;
             // SAFETY: 该槽已由设备发布，读元素同样要绕过缓存的普通读。
             let elem = unsafe { addr_of!(queue.used.ring[slot]).read_volatile() };
             rx.last_used = rx.last_used.wrapping_add(1);
@@ -291,29 +291,29 @@ impl VirtioNet {
             }
             let page = rx.bufs[id];
             let total = (elem.len as usize).min(PAGE_SIZE);
-            let frame_len = total.saturating_sub(hdr_size);
+            let frame_len = total.saturating_sub(header_size);
             // 没协商合并接收。QEMU 在 modern 包头里把 num_buffers 留成 0 或填 1，
             // 都表示这一帧只占当前这一个缓冲；大于 1 就拼不回来。
-            let num_buffers = if hdr_size == VIRTIO_NET_HDR_MODERN {
+            let num_buffers = if header_size == VIRTIO_NET_HDR_MODERN {
                 u16::from_le(unsafe {
                     ((page as *const u8).add(VIRTIO_NET_HDR_LEGACY) as *const u16).read_volatile()
                 })
             } else {
                 1
             };
-            if total < hdr_size || buf.len() < frame_len || num_buffers > 1 {
-                Recv::Reject { id, page }
+            if total < header_size || buf.len() < frame_len || num_buffers > 1 {
+                ReceiveOutcome::Reject { id, page }
             } else {
                 fence(Ordering::SeqCst);
                 // SAFETY: `page` 是本设备持有的接收页，帧落在包头之后且不超过 `buf`。
                 unsafe {
                     core::ptr::copy_nonoverlapping(
-                        (page as *const u8).add(hdr_size),
+                        (page as *const u8).add(header_size),
                         buf.as_mut_ptr(),
                         frame_len,
                     );
                 }
-                Recv::Frame {
+                ReceiveOutcome::Frame {
                     id,
                     page,
                     len: frame_len,
@@ -322,13 +322,13 @@ impl VirtioNet {
         };
 
         match outcome {
-            Recv::Reject { id, page } => {
+            ReceiveOutcome::Reject { id, page } => {
                 post_rx(rxq, page, id as u16);
                 self.notify_queue(RX_QUEUE as u32);
                 self.ack_interrupt();
                 Err(DeviceError::Io)
             }
-            Recv::Frame { id, page, len } => {
+            ReceiveOutcome::Frame { id, page, len } => {
                 post_rx(rxq, page, id as u16);
                 self.notify_queue(RX_QUEUE as u32);
                 self.ack_interrupt();
@@ -338,7 +338,7 @@ impl VirtioNet {
     }
 
     fn send_frame(&self, frame: &[u8]) -> Result<usize, DeviceError> {
-        if frame.is_empty() || frame.len() > VIRTIO_NET_MAX_FRAME {
+        if frame.is_empty() || frame.len() > MAX_FRAME_SIZE {
             return Err(DeviceError::Io);
         }
         // 设备靠 DMA 读这帧。易失读迫使编译器先把调用方写入的字节落到内存，
@@ -350,34 +350,34 @@ impl VirtioNet {
         fence(Ordering::SeqCst);
         self.ensure_ready()?;
 
-        let mut tx_hdr = self.tx_hdr.lock();
-        let hdr = &mut *tx_hdr;
+        let mut tx_header = self.tx_header.lock();
+        let hdr = &mut *tx_header;
         // SAFETY: 包头驻留在设备对象里，发送完成前不会被搬走或复用。
-        unsafe { core::ptr::write_volatile(hdr, VirtioNetHdr::zeroed()) };
-        let hdr_addr = virt_to_phys(hdr as *mut VirtioNetHdr as usize) as u64;
+        unsafe { core::ptr::write_volatile(hdr, VirtioNetHeader::zeroed()) };
+        let hdr_addr = virtual_to_physical(hdr as *mut VirtioNetHeader as usize) as u64;
 
         let mut queues = self.queues().lock();
         let Some(tx) = queues.as_mut().and_then(|queues| queues.get_mut(TX_QUEUE)) else {
             return Err(DeviceError::NotReady);
         };
 
-        let mut flags = Flags::new();
+        let mut flags = DescriptorFlags::new();
         flags.set_next(true);
-        tx.as_mut().desc[0] = VirtQueueDescriptor {
+        tx.queue_mut().descriptors[0] = VirtQueueDescriptor {
             addr: hdr_addr,
-            len: self.hdr_size() as u32,
+            len: self.header_size() as u32,
             flags,
             next: 1,
         };
 
-        tx.as_mut().desc[1] = VirtQueueDescriptor {
-            addr: virt_to_phys(frame.as_ptr() as usize) as u64,
+        tx.queue_mut().descriptors[1] = VirtQueueDescriptor {
+            addr: virtual_to_physical(frame.as_ptr() as usize) as u64,
             len: frame.len() as u32,
-            flags: Flags::new(),
+            flags: DescriptorFlags::new(),
             next: 0,
         };
 
-        let last_used = tx.post_avail(0);
+        let last_used = tx.post_available(0);
         self.notify_queue(TX_QUEUE as u32);
         let elem = tx.wait_used(last_used)?;
         if elem.id != 0 {
@@ -400,21 +400,21 @@ impl VirtioNet {
 
 /// 把一页可写缓冲挂回接收队列。
 fn post_rx(queue: &mut VirtQueue, page: usize, head: u16) {
-    let mut flags = Flags::new();
+    let mut flags = DescriptorFlags::new();
     flags.set_write(true);
-    queue.as_mut().desc[head as usize] = VirtQueueDescriptor {
-        addr: virt_to_phys(page) as u64,
+    queue.queue_mut().descriptors[head as usize] = VirtQueueDescriptor {
+        addr: virtual_to_physical(page) as u64,
         len: PAGE_SIZE as u32,
         flags,
         next: 0,
     };
-    queue.post_avail(head);
+    queue.post_available(head);
 }
 
 fn alloc_rx_page() -> Result<usize, DeviceError> {
     let page = FRAME_ALLOCATOR
         .lock()
-        .alloc_frame(PAGE_SIZE)
+        .alloc_bytes(PAGE_SIZE)
         .ok_or(DeviceError::AllocFailed)?;
     // SAFETY: 伙伴系统返回一整页可写的高半区地址。
     unsafe { core::ptr::write_bytes(page as *mut u8, 0, PAGE_SIZE) };
@@ -438,15 +438,15 @@ impl Driver for VirtioNetDriver {
     }
 
     fn file_type(&self) -> FileType {
-        FileType::CHR
+        FileType::CHAR
     }
 
     fn naming(&self) -> DeviceNaming {
         DeviceNaming::Numeric("eth")
     }
 
-    fn probe(&self, desc: &Arc<DeviceDesc>) -> Result<Arc<dyn Device>, DeviceError> {
-        let Some(net) = VirtioNet::from_desc(desc) else {
+    fn probe(&self, desc: &Arc<DeviceDescriptor>) -> Result<Arc<dyn Device>, DeviceError> {
+        let Some(net) = VirtioNet::from_descriptor(desc) else {
             return Err(DeviceError::NotReady);
         };
         // 先放进 `Arc`，接收页和发送包头的地址在握手之后不再移动。

@@ -138,9 +138,9 @@ pub fn write(buf: &mut [u8], input: &Input<'_>) -> Result<usize, Error> {
     let auxn = input.auxv.len();
     let argc = input.argv.len();
 
-    let index_offset = HEADER_SIZE;
-    let envp_offset = index_offset + count * STRING_REF_SIZE;
-    let auxv_offset = envp_offset + envn * PAIR_SIZE;
+    let string_table_offset = HEADER_SIZE;
+    let env_offset = string_table_offset + count * STRING_REF_SIZE;
+    let auxv_offset = env_offset + envn * PAIR_SIZE;
     let argv_offset = auxv_offset + auxn * AUX_ENTRY_SIZE;
     let pool_offset = argv_offset + argc * STRING_ID_SIZE;
     let total_size = total as u32;
@@ -148,8 +148,8 @@ pub fn write(buf: &mut [u8], input: &Input<'_>) -> Result<usize, Error> {
     // 头部
     buf[0..8].copy_from_slice(&GOETHITE_STACK_MAGIC);
     write_le32(buf, 8, total_size);
-    write_le32(buf, 12, index_offset as u32);
-    write_le32(buf, 16, envp_offset as u32);
+    write_le32(buf, 12, string_table_offset as u32);
+    write_le32(buf, 16, env_offset as u32);
     write_le32(buf, 20, auxv_offset as u32);
     write_le32(buf, 24, argv_offset as u32);
     write_le32(buf, 28, pool_offset as u32);
@@ -160,7 +160,7 @@ pub fn write(buf: &mut [u8], input: &Input<'_>) -> Result<usize, Error> {
     for j in 0..canonical_len(input) {
         let s = canonical_str(input, j);
         if is_new(input, j) {
-            let ref_off = index_offset + count_written * STRING_REF_SIZE;
+            let ref_off = string_table_offset + count_written * STRING_REF_SIZE;
             buf[ref_off..ref_off + 4].copy_from_slice(&(pool_pos as u32).to_le_bytes());
             buf[ref_off + 4..ref_off + 8].copy_from_slice(&(s.len() as u32).to_le_bytes());
 
@@ -174,7 +174,7 @@ pub fn write(buf: &mut [u8], input: &Input<'_>) -> Result<usize, Error> {
 
     // 环境变量表
     for i in 0..input.env.len() {
-        let off = envp_offset + i * PAIR_SIZE;
+        let off = env_offset + i * PAIR_SIZE;
         write_le32(buf, off, id_of(input, i * 2) as u32);
         write_le32(buf, off + 4, id_of(input, i * 2 + 1) as u32);
     }

@@ -9,8 +9,9 @@ use core::{
     ptr::{self, NonNull},
 };
 
-use crate::sync::UserSpinLock;
 pub use linked_list_allocator::Heap;
+
+use crate::sync::UserSpinLock;
 
 /// 默认用户态堆大小（256 KiB，位于 `.bss`）。
 pub const DEFAULT_HEAP_SIZE: usize = 256 * 1024;
@@ -35,7 +36,7 @@ impl<const N: usize> LockedHeap<N> {
         }
     }
 
-    fn ensure_init(&self, heap: &mut Heap) {
+    fn ensure_initialized(&self, heap: &mut Heap) {
         if heap.size() == 0 {
             let base = unsafe { (*self.storage.get()).0.as_mut_ptr() };
             unsafe { heap.init(base, N) };
@@ -45,21 +46,21 @@ impl<const N: usize> LockedHeap<N> {
     /// 返回当前堆的总容量（字节）。
     pub fn size(&self) -> usize {
         let mut guard = self.inner.lock();
-        self.ensure_init(&mut guard);
+        self.ensure_initialized(&mut guard);
         guard.size()
     }
 
     /// 返回当前已使用字节数。
     pub fn used(&self) -> usize {
         let mut guard = self.inner.lock();
-        self.ensure_init(&mut guard);
+        self.ensure_initialized(&mut guard);
         guard.used()
     }
 
     /// 返回当前剩余空闲字节数。
     pub fn free(&self) -> usize {
         let mut guard = self.inner.lock();
-        self.ensure_init(&mut guard);
+        self.ensure_initialized(&mut guard);
         guard.free()
     }
 }
@@ -67,7 +68,7 @@ impl<const N: usize> LockedHeap<N> {
 unsafe impl<const N: usize> GlobalAlloc for LockedHeap<N> {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let mut guard = self.inner.lock();
-        self.ensure_init(&mut guard);
+        self.ensure_initialized(&mut guard);
         guard
             .allocate_first_fit(layout)
             .map(NonNull::as_ptr)
@@ -77,7 +78,7 @@ unsafe impl<const N: usize> GlobalAlloc for LockedHeap<N> {
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         if let Some(nn) = NonNull::new(ptr) {
             let mut guard = self.inner.lock();
-            self.ensure_init(&mut guard);
+            self.ensure_initialized(&mut guard);
             unsafe { guard.deallocate(nn, layout) };
         }
     }

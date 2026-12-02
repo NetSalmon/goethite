@@ -52,3 +52,15 @@ name = "reboot"
 test = false
 bench = false
 doctest = false
+
+[[bin]]
+name = "msgsend"
+test = false
+bench = false
+doctest = false
+
+[[bin]]
+name = "msgrecv"
+test = false
+bench = false
+doctest = false

@@ -75,11 +75,11 @@ impl AddressSpace {
         // 作为它在 children 中的键。
         let pt1_key = {
             let pte2 = &mut self.root.entries[vpn2];
-            if !pte2.validate() {
+            if !pte2.valid() {
                 let new_pt = Handle::alloc()?.init(PageTable::new());
-                let addr = new_pt.get().as_phys_addr();
+                let addr = new_pt.get().physical_addr();
                 pte2.set_ppn(addr.ppn() as u64);
-                pte2.set_validate(true);
+                pte2.set_valid(true);
                 self.children.insert(addr.ppn(), new_pt);
             }
             pte2.ppn() as usize
@@ -91,11 +91,11 @@ impl AddressSpace {
             // 中间页表必然已登记：根页表项有效即由本次或先前调用插入过。
             let need_create = {
                 let pt1 = &self.children[&pt1_key];
-                !pt1.entries[vpn1].validate()
+                !pt1.entries[vpn1].valid()
             };
             if need_create {
                 let new_pt = Handle::alloc()?.init(PageTable::new());
-                let addr = new_pt.get().as_phys_addr();
+                let addr = new_pt.get().physical_addr();
                 {
                     let pt1 = self
                         .children
@@ -104,7 +104,7 @@ impl AddressSpace {
 
                     let pte1 = &mut pt1.entries[vpn1];
                     pte1.set_ppn(addr.ppn() as u64);
-                    pte1.set_validate(true);
+                    pte1.set_valid(true);
                 }
                 self.children.insert(addr.ppn(), new_pt);
             }
@@ -119,7 +119,7 @@ impl AddressSpace {
 
         let pte0 = &mut pt0.entries[vpn0];
         pte0.set_ppn(pa.ppn() as u64);
-        pte0.set_validate(true);
+        pte0.set_valid(true);
         pte0.set_readable(flags.readable());
         pte0.set_writable(flags.writable());
         pte0.set_executable(flags.executable());
@@ -142,7 +142,7 @@ impl AddressSpace {
 
         let pt1_key = {
             let pte2 = self.root.entries[vpn2];
-            if !pte2.validate() {
+            if !pte2.valid() {
                 return;
             }
             pte2.ppn() as usize
@@ -154,7 +154,7 @@ impl AddressSpace {
                 None => return,
             };
             let pte1 = pt1.entries[vpn1];
-            if !pte1.validate() {
+            if !pte1.valid() {
                 return;
             }
             pte1.ppn() as usize
@@ -176,12 +176,12 @@ impl AddressSpace {
     /// [`PageTableEntry::validate`] 判断是否已建立映射。
     pub fn pte(&self, va: VirtualAddr) -> Option<&PageTableEntry> {
         let pt1_key = {
-            let pte2 = self.root.get_valid(va.vpn2())?;
+            let pte2 = self.root.valid_entry(va.vpn2())?;
             pte2.ppn() as usize
         };
 
         let pt1 = self.children.get(&pt1_key)?;
-        let pte1 = pt1.get_valid(va.vpn1())?;
+        let pte1 = pt1.valid_entry(va.vpn1())?;
 
         let pt0 = self.children.get(&(pte1.ppn() as usize))?;
         pt0.entries.get(va.vpn0())
@@ -194,14 +194,14 @@ impl AddressSpace {
     pub fn pte_mut(&mut self, va: VirtualAddr) -> Option<&mut PageTableEntry> {
         // 通过VPN2获取Level1页表的索引
         let level1_index = {
-            let pte2 = self.root.get_valid(va.vpn2())?;
+            let pte2 = self.root.valid_entry(va.vpn2())?;
             pte2.ppn() as usize
         };
 
         // 通过VPN1获取Level0页表索引
         let pt0_key = {
             let pt1 = self.children.get(&level1_index)?;
-            let pte1 = pt1.get_valid(va.vpn1())?;
+            let pte1 = pt1.valid_entry(va.vpn1())?;
             pte1.ppn() as usize
         };
 
@@ -211,7 +211,7 @@ impl AddressSpace {
 
     pub fn satp(&self) -> u64 {
         SatpValue::builder()
-            .set_ppn(self.root.get().as_phys_addr().ppn() as u64)
+            .set_ppn(self.root.get().physical_addr().ppn() as u64)
             .set_mode(SatpMode::SV39.into())
             .build()
             .into()
@@ -222,9 +222,9 @@ impl AddressSpace {
     /// # Safety
     ///
     /// 调用方需保证处理好切换地址空间带来的地址冲突风险
-    pub unsafe fn enable(&self) {
+    pub unsafe fn activate(&self) {
         let satp = SatpValue::builder()
-            .set_ppn(self.root.get().as_phys_addr().ppn() as u64)
+            .set_ppn(self.root.get().physical_addr().ppn() as u64)
             .set_mode(SatpMode::SV39.into())
             .build();
 
@@ -282,7 +282,7 @@ impl AddressSpace {
 
         for vpn2 in 0..KERNEL_PTE_START {
             let pte2 = self.root.entries[vpn2];
-            if !pte2.validate() {
+            if !pte2.valid() {
                 continue;
             }
             let pt1_key = pte2.ppn() as usize;
@@ -292,7 +292,7 @@ impl AddressSpace {
             let pt1_entries = pt1.entries;
 
             for (vpn1, pte1) in pt1_entries.iter().enumerate() {
-                if !pte1.validate() {
+                if !pte1.valid() {
                     continue;
                 }
                 let pt0_key = pte1.ppn() as usize;
@@ -302,7 +302,7 @@ impl AddressSpace {
 
                 for vpn0 in 0..PAGE_TABLE_SIZE {
                     let pte0 = &mut pt0.entries[vpn0];
-                    if !pte0.validate() {
+                    if !pte0.valid() {
                         continue;
                     }
 
@@ -337,7 +337,7 @@ impl AddressSpace {
         new_pa: Option<PhysicalAddr>,
     ) -> Option<PhysicalAddr> {
         let pte = self.pte_mut(va)?;
-        if !pte.validate() || !pte.cow() {
+        if !pte.valid() || !pte.cow() {
             return None;
         }
 
@@ -439,7 +439,7 @@ impl AddressSpaceManager {
     }
 
     pub fn kernel_activate(&self) -> Result<(), AddressSpaceError> {
-        unsafe { self.kernel.enable() }
+        unsafe { self.kernel.activate() }
 
         Ok(())
     }
@@ -467,13 +467,19 @@ impl AddressSpaceManager {
         pa: PhysicalAddr,
         flags: PageTableEntryFlags,
     ) -> Result<(), AddressSpaceError> {
-        let aspace = self.user.get_mut(&tgid).ok_or(AddressSpaceError::NotFound)?;
+        let aspace = self
+            .user
+            .get_mut(&tgid)
+            .ok_or(AddressSpaceError::NotFound)?;
         aspace.map(va, pa, flags).map_err(AddressSpaceError::Alloc)
     }
 
     /// 取消进程 `tgid` 地址空间中 `va` 的映射。
     pub fn unmap(&mut self, tgid: TaskGroupId, va: VirtualAddr) -> Result<(), AddressSpaceError> {
-        let aspace = self.user.get_mut(&tgid).ok_or(AddressSpaceError::NotFound)?;
+        let aspace = self
+            .user
+            .get_mut(&tgid)
+            .ok_or(AddressSpaceError::NotFound)?;
         aspace.unmap(va);
         Ok(())
     }
@@ -485,12 +491,12 @@ impl AddressSpaceManager {
     /// 调用方需保证处理好切换地址空间带来的地址冲突风险。
     pub unsafe fn activate(&self, tgid: TaskGroupId) -> Result<(), AddressSpaceError> {
         let aspace = self.user.get(&tgid).ok_or(AddressSpaceError::NotFound)?;
-        unsafe { aspace.enable() };
+        unsafe { aspace.activate() };
         Ok(())
     }
 
     /// 释放进程 `tgid` 的地址空间（归还其全部页表页）。
-    pub fn free(&mut self, tgid: TaskGroupId) {
+    pub fn dealloc(&mut self, tgid: TaskGroupId) {
         self.user.remove(&tgid);
     }
 
@@ -511,7 +517,10 @@ impl AddressSpaceManager {
             return Err(AddressSpaceError::AlreadyExists);
         }
         let kernel = &self.kernel;
-        let parent_aspace = self.user.get_mut(&parent).ok_or(AddressSpaceError::NotFound)?;
+        let parent_aspace = self
+            .user
+            .get_mut(&parent)
+            .ok_or(AddressSpaceError::NotFound)?;
         let child_aspace = parent_aspace.clone_cow(kernel)?;
         self.user.insert(child, child_aspace);
         Ok(())
@@ -524,7 +533,10 @@ impl AddressSpaceManager {
         va: VirtualAddr,
         new_pa: Option<PhysicalAddr>,
     ) -> Result<Option<PhysicalAddr>, AddressSpaceError> {
-        let aspace = self.user.get_mut(&tgid).ok_or(AddressSpaceError::NotFound)?;
+        let aspace = self
+            .user
+            .get_mut(&tgid)
+            .ok_or(AddressSpaceError::NotFound)?;
         Ok(aspace.resolve_cow(va, new_pa))
     }
 }

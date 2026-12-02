@@ -17,18 +17,18 @@ test_suite! {
 
     fn interrupt_disable_restores_state() {
         let before = SstatusValue::from(csr::Sstatus::read());
-        let previous = crate::disable_interrupt();
+        let previous = crate::disable_interrupts();
         let during = SstatusValue::from(csr::Sstatus::read());
-        assert!(!during.sie(), "disable_interrupt must clear sstatus.SIE");
+        assert!(!during.sie(), "disable_interrupts must clear sstatus.SIE");
 
-        crate::enable_interrupt(previous);
+        crate::restore_interrupts(previous);
         let after = SstatusValue::from(csr::Sstatus::read());
         assert_eq!(after.sie(), before.sie());
     }
 
     fn sbi_base_extension_is_available() {
         assert!(
-            crate::sbi::base::get_spec_version().is_ok(),
+            crate::sbi::base::spec_version().is_ok(),
             "SBI base extension must respond"
         );
         assert!(
@@ -37,7 +37,7 @@ test_suite! {
         );
     }
 
-    fn hart_id_is_initialised() {
+    fn hart_id_is_initialized() {
         // 测试内核的 boot.s 将 tp 置 0，因此这里也顺带验证 gpr 读写路径。
         assert_eq!(crate::hart_id(), 0);
     }

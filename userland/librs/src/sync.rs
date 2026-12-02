@@ -42,6 +42,7 @@ pub struct UserSpinLockGuard<'a, T> {
 
 impl<T> Deref for UserSpinLockGuard<'_, T> {
     type Target = T;
+
     fn deref(&self) -> &Self::Target {
         unsafe { &*self.lock.data.get() }
     }

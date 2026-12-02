@@ -84,7 +84,7 @@ pub fn breakpoint() {
 /// 使用 RISC-V `csrrc` 原子指令清除 `sstatus.SIE` 位（bit 1）并返回旧状态。
 /// 宿主机构建没有 `sstatus`，返回 `false`（调用方理解为“原本就没开中断”）。
 #[inline]
-pub fn disable_interrupt() -> bool {
+pub fn disable_interrupts() -> bool {
     #[cfg(target_arch = "riscv64")]
     {
         let sstatus: u64;
@@ -104,12 +104,12 @@ pub fn disable_interrupt() -> bool {
 
 /// 恢复中断使能状态。
 ///
-/// 若此前处于开中断状态（`prev_sie == true`），则重新置位 `sstatus.SIE`。
+/// 若此前处于开中断状态（`was_enabled == true`），则重新置位 `sstatus.SIE`。
 /// 宿主机构建为空操作。
 #[inline]
-pub fn enable_interrupt(prev_sie: bool) {
+pub fn restore_interrupts(was_enabled: bool) {
     #[cfg(target_arch = "riscv64")]
-    if prev_sie {
+    if was_enabled {
         unsafe {
             asm!(
             "csrrs zero, sstatus, {}",
@@ -119,14 +119,14 @@ pub fn enable_interrupt(prev_sie: bool) {
         }
     }
     #[cfg(not(target_arch = "riscv64"))]
-    let _ = prev_sie;
+    let _ = was_enabled;
 }
 
 pub struct InterruptGuard(bool);
 
 impl Drop for InterruptGuard {
     fn drop(&mut self) {
-        enable_interrupt(self.0);
+        restore_interrupts(self.0);
     }
 }
 
@@ -138,6 +138,6 @@ impl Default for InterruptGuard {
 
 impl InterruptGuard {
     pub fn new() -> Self {
-        InterruptGuard(disable_interrupt())
+        InterruptGuard(disable_interrupts())
     }
 }

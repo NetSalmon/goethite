@@ -13,17 +13,17 @@ use goethite_macros::bits;
 ///
 /// 为裸指针与引用（`*const T` / `*mut T` / `&T` / `&mut T`）实现，便于直接
 /// 用物理地址访问映射后的内存。
-pub trait AsPhysAddr {
+pub trait AsPhysicalAddr {
     /// 把当前指针或引用转换为物理地址。
-    fn as_paddr(&self) -> PhysicalAddr;
+    fn as_physical_addr(&self) -> PhysicalAddr;
 }
 
 /// 把裸指针或引用转换为虚拟地址。
 ///
 /// 为裸指针与引用（`*const T` / `*mut T` / `&T` / `&mut T`）实现。
-pub trait AsVirtAddr {
+pub trait AsVirtualAddr {
     /// 把当前指针或引用转换为虚拟地址。
-    fn as_vaddr(&self) -> VirtualAddr;
+    fn as_virtual_addr(&self) -> VirtualAddr;
 }
 
 bits! {
@@ -46,50 +46,50 @@ bits! {
     }
 }
 
-impl<T> AsPhysAddr for *mut T {
-    fn as_paddr(&self) -> PhysicalAddr {
+impl<T> AsPhysicalAddr for *mut T {
+    fn as_physical_addr(&self) -> PhysicalAddr {
         PhysicalAddr::from(*self as usize)
     }
 }
 
-impl<T> AsPhysAddr for *const T {
-    fn as_paddr(&self) -> PhysicalAddr {
+impl<T> AsPhysicalAddr for *const T {
+    fn as_physical_addr(&self) -> PhysicalAddr {
         PhysicalAddr::from(*self as usize)
     }
 }
 
-impl<T> AsPhysAddr for &T {
-    fn as_paddr(&self) -> PhysicalAddr {
+impl<T> AsPhysicalAddr for &T {
+    fn as_physical_addr(&self) -> PhysicalAddr {
         PhysicalAddr::from(*self as *const T as usize)
     }
 }
 
-impl<T> AsPhysAddr for &mut T {
-    fn as_paddr(&self) -> PhysicalAddr {
+impl<T> AsPhysicalAddr for &mut T {
+    fn as_physical_addr(&self) -> PhysicalAddr {
         PhysicalAddr::from(*self as *const T as usize)
     }
 }
 
-impl<T> AsVirtAddr for *const T {
-    fn as_vaddr(&self) -> VirtualAddr {
+impl<T> AsVirtualAddr for *const T {
+    fn as_virtual_addr(&self) -> VirtualAddr {
         VirtualAddr::from(*self as usize)
     }
 }
 
-impl<T> AsVirtAddr for *mut T {
-    fn as_vaddr(&self) -> VirtualAddr {
+impl<T> AsVirtualAddr for *mut T {
+    fn as_virtual_addr(&self) -> VirtualAddr {
         VirtualAddr::from(*self as usize)
     }
 }
 
-impl<T> AsVirtAddr for &T {
-    fn as_vaddr(&self) -> VirtualAddr {
+impl<T> AsVirtualAddr for &T {
+    fn as_virtual_addr(&self) -> VirtualAddr {
         VirtualAddr::from(*self as *const T as usize)
     }
 }
 
-impl<T> AsVirtAddr for &mut T {
-    fn as_vaddr(&self) -> VirtualAddr {
+impl<T> AsVirtualAddr for &mut T {
+    fn as_virtual_addr(&self) -> VirtualAddr {
         VirtualAddr::from(*self as *const T as usize)
     }
 }
@@ -116,7 +116,7 @@ impl PhysicalAddr {
     }
 
     /// 转换为虚拟地址（加上内核偏移 `KERNEL_OFFSET`）。
-    pub fn as_vaddr(&self) -> VirtualAddr {
+    pub fn to_virtual_addr(&self) -> VirtualAddr {
         self.clone().into()
     }
 
@@ -142,7 +142,7 @@ impl VirtualAddr {
     }
 
     /// 转换为物理地址（减去内核偏移 `KERNEL_OFFSET`）。
-    pub fn as_paddr(&self) -> PhysicalAddr {
+    pub fn to_physical_addr(&self) -> PhysicalAddr {
         self.clone().into()
     }
 
@@ -170,13 +170,13 @@ pub enum VirtualPageNumber {
     Vpn2,
 }
 
-pub trait GetPpn<T> {
-    fn get_ppn(&self, cmd: PhysicalPageNumber) -> T;
+pub trait Ppn<T> {
+    fn ppn_at(&self, level: PhysicalPageNumber) -> T;
 }
 
-impl GetPpn<usize> for PhysicalAddr {
-    fn get_ppn(&self, cmd: PhysicalPageNumber) -> usize {
-        match cmd {
+impl Ppn<usize> for PhysicalAddr {
+    fn ppn_at(&self, level: PhysicalPageNumber) -> usize {
+        match level {
             PhysicalPageNumber::Ppn0 => self.ppn0(),
             PhysicalPageNumber::Ppn1 => self.ppn1(),
             PhysicalPageNumber::Ppn2 => self.ppn2(),
@@ -190,13 +190,13 @@ pub enum PhysicalPageNumber {
     Ppn2,
 }
 
-pub trait GetVpn<T> {
-    fn get_vpn(&self, cmd: VirtualPageNumber) -> T;
+pub trait Vpn<T> {
+    fn vpn_at(&self, level: VirtualPageNumber) -> T;
 }
 
-impl GetVpn<usize> for VirtualAddr {
-    fn get_vpn(&self, cmd: VirtualPageNumber) -> usize {
-        match cmd {
+impl Vpn<usize> for VirtualAddr {
+    fn vpn_at(&self, level: VirtualPageNumber) -> usize {
+        match level {
             VirtualPageNumber::Vpn0 => self.vpn0(),
             VirtualPageNumber::Vpn1 => self.vpn1(),
             VirtualPageNumber::Vpn2 => self.vpn2(),

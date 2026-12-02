@@ -143,8 +143,8 @@ pub enum AmoOp {
     Or,
     Min,
     Max,
-    MinU,
-    MaxU,
+    Minu,
+    Maxu,
 }
 
 /// 32 位标准指令。
@@ -694,8 +694,8 @@ impl Instruction {
                     AmoOp::Or => 0b01000,
                     AmoOp::Min => 0b10000,
                     AmoOp::Max => 0b10100,
-                    AmoOp::MinU => 0b11000,
-                    AmoOp::MaxU => 0b11100,
+                    AmoOp::Minu => 0b11000,
+                    AmoOp::Maxu => 0b11100,
                 };
                 amo_type(funct5, width, rd, rs1, rs2, aq, rl)
             }
@@ -1092,7 +1092,7 @@ bits! {
 // ===== 16 位压缩指令格式 =====
 
 bits! {
-    pub type CRTypeInstruction : u16 {
+    pub type CrTypeInstruction : u16 {
         opcode: 0 => 1,
         rs2: 2 => 6,
         rs1: 7 => 11,
@@ -1102,7 +1102,7 @@ bits! {
 
 // CI：bit12 与 bit6:2 共同组成 6 位立即数，bit11:7 是 rd。
 bits! {
-    pub type CITypeInstruction : u16 {
+    pub type CiTypeInstruction : u16 {
         opcode: 0 => 1,
         imm_lo: 2 => 6,
         rd: 7 => 11,
@@ -1113,7 +1113,7 @@ bits! {
 
 // CSS：6 位立即数位于 bit12:7，寄存器位于 bit6:2。
 bits! {
-    pub type CSSTypeInstruction : u16 {
+    pub type CssTypeInstruction : u16 {
         opcode: 0 => 1,
         rs2: 2 => 6,
         imm: 7 => 12,
@@ -1123,7 +1123,7 @@ bits! {
 
 // CIW：8 位立即数位于 bit12:5，rd' 位于 bit4:2。
 bits! {
-    pub type CIWTypeInstruction : u16 {
+    pub type CiwTypeInstruction : u16 {
         opcode: 0 => 1,
         rd: 2 => 4,
         imm: 5 => 12,
@@ -1133,11 +1133,11 @@ bits! {
 
 // CL / CS：bit12:10 是 offset[5:3]，bit6 与 bit5 承载剩余低位/高位。
 bits! {
-    pub type CLTypeInstruction : u16 {
+    pub type ClTypeInstruction : u16 {
         opcode: 0 => 1,
         rd: 2 => 4,
-        imm_bit5: 5,
-        imm_bit6: 6,
+        imm5: 5,
+        imm6: 6,
         rs1: 7 => 9,
         imm5_3: 10 => 12,
         funct3: 13 => 15,
@@ -1145,11 +1145,11 @@ bits! {
 }
 
 bits! {
-    pub type CSTypeInstruction : u16 {
+    pub type CsTypeInstruction : u16 {
         opcode: 0 => 1,
         rs2: 2 => 4,
-        imm_bit5: 5,
-        imm_bit6: 6,
+        imm5: 5,
+        imm6: 6,
         rs1: 7 => 9,
         imm5_3: 10 => 12,
         funct3: 13 => 15,
@@ -1158,7 +1158,7 @@ bits! {
 
 // CA：压缩寄存器运算。
 bits! {
-    pub type CATypeInstruction : u16 {
+    pub type CaTypeInstruction : u16 {
         opcode: 0 => 1,
         rs2: 2 => 4,
         funct2: 5 => 6,
@@ -1169,7 +1169,7 @@ bits! {
 
 // CB：压缩分支，offset 位分散在 bit12:10 与 bit6:2。
 bits! {
-    pub type CBTypeInstruction : u16 {
+    pub type CbTypeInstruction : u16 {
         opcode: 0 => 1,
         imm5: 2,
         imm2_1: 3 => 4,
@@ -1183,7 +1183,7 @@ bits! {
 
 // CJ：压缩跳转，offset 位分散在 bit12:2。
 bits! {
-    pub type CJTypeInstruction : u16 {
+    pub type CjTypeInstruction : u16 {
         opcode: 0 => 1,
         imm5: 2,
         imm3_1: 3 => 5,
@@ -1331,7 +1331,7 @@ fn amo_type(
 /// CR 型压缩编码。
 #[inline]
 fn cr_type(funct4: u16, rs1: Register, rs2: Register) -> u16 {
-    let mut inst = CRTypeInstruction::new();
+    let mut inst = CrTypeInstruction::new();
     inst.set_opcode(0b10);
     inst.set_funct4(funct4);
     inst.set_rs1(reg5(rs1) as u16);
@@ -1345,7 +1345,7 @@ fn cr_type(funct4: u16, rs1: Register, rs2: Register) -> u16 {
 /// `c.lwsp` / `c.ldsp` 属于象限 2。
 #[inline]
 fn ci_type(opcode: u16, funct3: u16, rd: Register, imm6: u16) -> u16 {
-    let mut inst = CITypeInstruction::new();
+    let mut inst = CiTypeInstruction::new();
     inst.set_opcode(opcode);
     inst.set_funct3(funct3);
     inst.set_rd(reg5(rd) as u16);
@@ -1357,7 +1357,7 @@ fn ci_type(opcode: u16, funct3: u16, rd: Register, imm6: u16) -> u16 {
 /// CSS 型压缩编码。
 #[inline]
 fn css_type(funct3: u16, rs2: Register, imm6: u16) -> u16 {
-    let mut inst = CSSTypeInstruction::new();
+    let mut inst = CssTypeInstruction::new();
     inst.set_opcode(0b10);
     inst.set_funct3(funct3);
     inst.set_rs2(reg5(rs2) as u16);
@@ -1368,7 +1368,7 @@ fn css_type(funct3: u16, rs2: Register, imm6: u16) -> u16 {
 /// CIW 型压缩编码。
 #[inline]
 fn ciw_type(funct3: u16, rd: Register, imm8: u16) -> u16 {
-    let mut inst = CIWTypeInstruction::new();
+    let mut inst = CiwTypeInstruction::new();
     inst.set_opcode(0b00);
     inst.set_funct3(funct3);
     inst.set_rd(creg3(rd));
@@ -1379,7 +1379,7 @@ fn ciw_type(funct3: u16, rd: Register, imm8: u16) -> u16 {
 /// CA 型压缩编码。
 #[inline]
 fn ca_type(funct6: u16, funct2: u16, rs1: Register, rs2: Register) -> u16 {
-    let mut inst = CATypeInstruction::new();
+    let mut inst = CaTypeInstruction::new();
     inst.set_opcode(0b01);
     inst.set_funct6(funct6);
     inst.set_funct2(funct2);
@@ -1408,18 +1408,18 @@ fn cl_type(funct3: u16, rd: Register, rs1: Register, offset: u32, is_double: boo
         0,
         "压缩加载偏移未按数据宽度对齐"
     );
-    let mut inst = CLTypeInstruction::new();
+    let mut inst = ClTypeInstruction::new();
     inst.set_opcode(0b00);
     inst.set_funct3(funct3);
     inst.set_rd(creg3(rd));
     inst.set_rs1(creg3(rs1));
     inst.set_imm5_3(((offset >> 3) & 0x7) as u16);
     if is_double {
-        inst.set_imm_bit5(((offset >> 7) & 1) != 0);
-        inst.set_imm_bit6(((offset >> 6) & 1) != 0);
+        inst.set_imm5(((offset >> 7) & 1) != 0);
+        inst.set_imm6(((offset >> 6) & 1) != 0);
     } else {
-        inst.set_imm_bit5(((offset >> 6) & 1) != 0);
-        inst.set_imm_bit6(((offset >> 2) & 1) != 0);
+        inst.set_imm5(((offset >> 6) & 1) != 0);
+        inst.set_imm6(((offset >> 2) & 1) != 0);
     }
     inst.into()
 }
@@ -1432,18 +1432,18 @@ fn cs_type(funct3: u16, rs2: Register, rs1: Register, offset: u32, is_double: bo
         0,
         "压缩存储偏移未按数据宽度对齐"
     );
-    let mut inst = CSTypeInstruction::new();
+    let mut inst = CsTypeInstruction::new();
     inst.set_opcode(0b00);
     inst.set_funct3(funct3);
     inst.set_rs2(creg3(rs2));
     inst.set_rs1(creg3(rs1));
     inst.set_imm5_3(((offset >> 3) & 0x7) as u16);
     if is_double {
-        inst.set_imm_bit5(((offset >> 7) & 1) != 0);
-        inst.set_imm_bit6(((offset >> 6) & 1) != 0);
+        inst.set_imm5(((offset >> 7) & 1) != 0);
+        inst.set_imm6(((offset >> 6) & 1) != 0);
     } else {
-        inst.set_imm_bit5(((offset >> 6) & 1) != 0);
-        inst.set_imm_bit6(((offset >> 2) & 1) != 0);
+        inst.set_imm5(((offset >> 6) & 1) != 0);
+        inst.set_imm6(((offset >> 2) & 1) != 0);
     }
     inst.into()
 }
@@ -1453,7 +1453,7 @@ fn cs_type(funct3: u16, rs2: Register, rs1: Register, offset: u32, is_double: bo
 fn cb_type(funct3: u16, rs1: Register, offset: i32) -> u16 {
     debug_assert_eq!(offset & 1, 0, "压缩分支偏移必须 2 字节对齐");
     let imm = offset as u16;
-    let mut inst = CBTypeInstruction::new();
+    let mut inst = CbTypeInstruction::new();
     inst.set_opcode(0b01);
     inst.set_funct3(funct3);
     inst.set_rs1(creg3(rs1));
@@ -1470,7 +1470,7 @@ fn cb_type(funct3: u16, rs1: Register, offset: i32) -> u16 {
 fn cj_type(funct3: u16, offset: i32) -> u16 {
     debug_assert_eq!(offset & 1, 0, "压缩跳转偏移必须 2 字节对齐");
     let imm = offset as u16;
-    let mut inst = CJTypeInstruction::new();
+    let mut inst = CjTypeInstruction::new();
     inst.set_opcode(0b01);
     inst.set_funct3(funct3);
     inst.set_imm5(((imm >> 5) & 1) != 0);

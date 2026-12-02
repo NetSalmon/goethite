@@ -17,7 +17,7 @@ use core::{
     ops::{Deref, DerefMut},
 };
 
-use goethite_riscv64::{disable_interrupt, enable_interrupt, registers::gpr::Tp};
+use goethite_riscv64::{disable_interrupts, restore_interrupts, registers::gpr::Tp};
 
 /// 当前 hart 槽位的守卫，由 [`PerCpu::current`] 返回。
 ///
@@ -47,7 +47,7 @@ impl<'a, T> DerefMut for PerCpuGuard<'a, T> {
 
 impl<'a, T> Drop for PerCpuGuard<'a, T> {
     fn drop(&mut self) {
-        enable_interrupt(self.sie);
+        restore_interrupts(self.sie);
     }
 }
 
@@ -75,7 +75,7 @@ impl<T, const N: usize> PerCpu<T, N> {
 
     /// 返回当前 hart（由 `tp` 决定）槽位的可变守卫。
     pub fn current(&self) -> PerCpuGuard<'_, T> {
-        let sie = disable_interrupt();
+        let sie = disable_interrupts();
 
         let tp = Tp::read() as usize;
         PerCpuGuard {

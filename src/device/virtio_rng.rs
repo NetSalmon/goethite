@@ -10,13 +10,13 @@ use alloc::{sync::Arc, vec::Vec};
 use goethite_sync::SpinLock;
 
 use crate::device::{
-    Device, DeviceError, DeviceInfo, DeviceNaming, DeviceResult, FileType, Major, Mode,
-    desc::DeviceDesc,
+    Device, DeviceError, DeviceInfo, DeviceNaming, DeviceResult, FileType, Major, FileMode,
+    desc::DeviceDescriptor,
     driver::Driver,
-    preset, virt_to_phys,
+    preset, virtual_to_physical,
     virtio_mmio::{
         DeviceType, VirtioDevice, is_device,
-        queue::{Flags, VirtQueue, VirtQueueDescriptor},
+        queue::{DescriptorFlags, VirtQueue, VirtQueueDescriptor},
     },
 };
 
@@ -66,8 +66,8 @@ impl From<DeviceInfo> for VirtioRng {
 
 impl VirtioRng {
     /// 从设备描述探测：要求 `device_id` 为熵源。
-    pub fn from_desc(desc: &DeviceDesc) -> Option<Self> {
-        let device = DeviceInfo::from_desc(desc)?;
+    pub fn from_descriptor(desc: &DeviceDescriptor) -> Option<Self> {
+        let device = DeviceInfo::from_descriptor(desc)?;
         is_device(device, Self::DEVICE_TYPE).then(|| device.into())
     }
 
@@ -77,10 +77,10 @@ impl VirtioRng {
     /// 每次复用，同一时刻最多一个在途请求。
     fn request(&self, buf: &mut [u8]) -> Result<usize, DeviceError> {
         let elem = VirtioDevice::submit(self, |q| {
-            let mut flags = Flags::new();
+            let mut flags = DescriptorFlags::new();
             flags.set_write(true);
-            q.desc[0] = VirtQueueDescriptor {
-                addr: virt_to_phys(buf.as_mut_ptr() as usize) as u64,
+            q.descriptors[0] = VirtQueueDescriptor {
+                addr: virtual_to_physical(buf.as_mut_ptr() as usize) as u64,
                 len: buf.len() as u32,
                 flags,
                 next: 0,
@@ -111,7 +111,7 @@ impl Driver for VirtioRngDriver {
     }
 
     fn file_type(&self) -> FileType {
-        FileType::CHR
+        FileType::CHAR
     }
 
     fn naming(&self) -> DeviceNaming {
@@ -119,8 +119,8 @@ impl Driver for VirtioRngDriver {
     }
 
     /// 熵源只读（属主 / 属组 / 其他均可读）。
-    fn mode(&self) -> Mode {
-        Mode::builder()
+    fn mode(&self) -> FileMode {
+        FileMode::builder()
             .set_file_type(self.file_type())
             .set_user_read(true)
             .set_group_read(true)
@@ -128,8 +128,8 @@ impl Driver for VirtioRngDriver {
             .build()
     }
 
-    fn probe(&self, desc: &Arc<DeviceDesc>) -> Result<Arc<dyn Device>, DeviceError> {
-        VirtioRng::from_desc(desc)
+    fn probe(&self, desc: &Arc<DeviceDescriptor>) -> Result<Arc<dyn Device>, DeviceError> {
+        VirtioRng::from_descriptor(desc)
             .map(|rng| Arc::new(rng) as Arc<dyn Device>)
             .ok_or(DeviceError::NotReady)
     }

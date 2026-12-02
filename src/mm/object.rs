@@ -23,7 +23,7 @@
 //!   内存造成未定义行为——不再需要运行时 `bool` 与 panic 判空。
 //! - [`init`](Handle::init) 按值消费 `Uninit` 对象并返回 `Init` 对象，保证
 //!   对象在「写入 `T` 之前」不可能被读取；重复写入（[`set`](Handle::set)）仍需 `&mut self`。
-//! - 析构行为由状态 [`State::DROP_T`] 驱动：`Uninit` 只归还页，`Init` 先 drop
+//! - 析构行为由状态 [`State::NEEDS_DROP`] 驱动：`Uninit` 只归还页，`Init` 先 drop
 //!   `T` 再归还页；该常量在编译期折叠，运行期无额外分支。
 //! - 分配时记录页块在伙伴系统中的阶数 `page_order`，析构时按阶归还，避免按字节
 //!   大小重复换算与阶数截断不一致。
@@ -45,7 +45,7 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering, fence},
 };
 
-use goethite_config::{BUDDY_MAX_ORDER, PAGE_SIZE, align};
+use goethite_config::{BUDDY_MAX_ORDER, PAGE_SIZE, align_up};
 
 use crate::mm::{
     alloc::FRAME_ALLOCATOR,
@@ -69,7 +69,7 @@ pub enum AllocError {
 /// 无需为每个状态写一个（Rust 不允许 `Drop` 按具体类型特化）。
 pub trait State {
     /// 该状态下析构时是否需要 drop 内嵌的 `T`。
-    const DROP_T: bool;
+    const NEEDS_DROP: bool;
 }
 
 /// 类型状态标记：尚未初始化。
@@ -79,7 +79,7 @@ pub trait State {
 pub struct Uninit;
 
 impl State for Uninit {
-    const DROP_T: bool = false;
+    const NEEDS_DROP: bool = false;
 }
 
 /// 类型状态标记：已初始化。
@@ -88,7 +88,7 @@ impl State for Uninit {
 pub struct Init;
 
 impl State for Init {
-    const DROP_T: bool = true;
+    const NEEDS_DROP: bool = true;
 }
 
 /// 从伙伴系统分配、用类型状态保护的内存对象。
@@ -184,7 +184,7 @@ fn alloc_pages(layout: Layout) -> Result<(NonNull<u8>, usize), AllocError> {
     }
 
     // 至少分配一页，并把请求大小按页向上对齐。
-    let byte_size = align(layout.size().max(1), PAGE_SIZE);
+    let byte_size = align_up(layout.size().max(1), PAGE_SIZE);
 
     // 按字节大小换算为对应阶数，并校验单块上限，避免 `size_to_order` 截断后
     // 返回过小的块。
@@ -278,14 +278,14 @@ impl<T> DerefMut for Handle<T, Init> {
 impl<T, S: State> Drop for Handle<T, S> {
     /// 按状态决定是否先 drop `T`，再归还物理页。
     ///
-    /// `S::DROP_T` 为编译期常量，落到各状态上时条件分支会被消除。非拥有者
+    /// `S::NEEDS_DROP` 为编译期常量，落到各状态上时条件分支会被消除。非拥有者
     /// （由 [`clone`](Handle::clone) / [`copy`](Handle::copy) 复制出的句柄）
     /// 析构时直接返回，既不会 drop `T` 也不会归还页块。
     fn drop(&mut self) {
         if !self.owned {
             return;
         }
-        if S::DROP_T {
+        if S::NEEDS_DROP {
             unsafe { core::ptr::drop_in_place(self.ptr.cast::<T>().as_ptr()) };
         }
         self.dealloc();
@@ -504,7 +504,7 @@ impl<T, S: State> Drop for RefHandle<T, S> {
         // 最后一个引用：获取其他线程释放引用时对应的写入。
         fence(Ordering::Acquire);
 
-        if S::DROP_T {
+        if S::NEEDS_DROP {
             unsafe { core::ptr::drop_in_place(self.ptr.cast::<T>().as_ptr()) };
         }
         self.dealloc();

@@ -202,8 +202,12 @@ pub fn main() {
 
         match argv[0] {
             "help" => {
-                println!("Built-in commands: help, pwd, cd [dir], env, export KEY=VAL, unset KEY, exit");
-                println!("External tools:    ls [dir], cat <file>..., echo [args...], hello, reboot");
+                println!(
+                    "Built-in commands: help, pwd, cd [dir], env, export KEY=VAL, unset KEY, exit"
+                );
+                println!(
+                    "External tools:    ls [dir], cat <file>..., echo [args...], hello, reboot"
+                );
             }
             "pwd" => {
                 let pwd = env::get("PWD").unwrap_or_else(|| String::from("/"));

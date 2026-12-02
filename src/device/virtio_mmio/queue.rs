@@ -8,7 +8,7 @@ use core::{
     sync::atomic::{Ordering, fence},
 };
 
-use goethite_config::RING_SIZE;
+use goethite_config::VIRTIO_RING_SIZE;
 use goethite_macros::bits;
 use goethite_riscv64::addr::VirtualAddr;
 
@@ -17,18 +17,18 @@ use crate::{
     mm::object::{Handle, Init, Uninit},
 };
 
-/// `Flags` 访问 / 写入以 `u16` 存储，与 virtio 规范一致。
+/// `DescriptorFlags` 访问 / 写入以 `u16` 存储，与 virtio 规范一致。
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct VirtQueueDescriptor {
     pub addr: u64,
     pub len: u32,
-    pub flags: Flags,
+    pub flags: DescriptorFlags,
     pub next: u16,
 }
 
 bits! {
-    pub type Flags : u16 {
+    pub type DescriptorFlags : u16 {
         next: 0,
         write: 1,
         indirect: 2,
@@ -39,7 +39,7 @@ bits! {
 #[derive(Debug, Copy, Clone)]
 pub struct AvailableRing {
     pub flags: u16,
-    pub idx: u16,
+    pub index: u16,
     pub ring: Ring<u16>,
 }
 
@@ -54,16 +54,16 @@ pub struct UsedElement {
 #[derive(Debug)]
 pub struct UsedRing {
     pub flags: u16,
-    pub idx: u16,
+    pub index: u16,
     pub ring: Ring<UsedElement>,
 }
 
 #[repr(C, align(4096))]
 pub struct Queue {
-    pub desc: [VirtQueueDescriptor; RING_SIZE],
-    pub avail: AvailableRing,
+    pub descriptors: [VirtQueueDescriptor; VIRTIO_RING_SIZE],
+    pub available: AvailableRing,
     // 把 used 环对齐到下一页：legacy virtio 要求 used 环落在页边界上
-    // （avail 紧跟 desc 表，offset = 16 * RING_SIZE = 4096）。
+    // （avail 紧跟 desc 表，offset = 16 * VIRTIO_RING_SIZE = 4096）。
     _pad: [u8; 4096 - size_of::<AvailableRing>()],
     pub used: UsedRing,
 }
@@ -96,27 +96,27 @@ impl VirtQueue {
     }
 
     /// 队列内存的物理地址（设备通过该地址访问）。
-    fn paddr(&self) -> u64 {
-        u64::from(VirtualAddr::from(self.base()).as_paddr())
+    fn physical_addr(&self) -> u64 {
+        u64::from(VirtualAddr::from(self.base()).to_physical_addr())
     }
 
-    pub fn desc_addr(&self) -> u64 {
-        self.paddr() + core::mem::offset_of!(Queue, desc) as u64
+    pub fn descriptor_addr(&self) -> u64 {
+        self.physical_addr() + core::mem::offset_of!(Queue, descriptors) as u64
     }
 
-    pub fn avail_addr(&self) -> u64 {
-        self.paddr() + core::mem::offset_of!(Queue, avail) as u64
+    pub fn available_addr(&self) -> u64 {
+        self.physical_addr() + core::mem::offset_of!(Queue, available) as u64
     }
 
     pub fn used_addr(&self) -> u64 {
-        self.paddr() + core::mem::offset_of!(Queue, used) as u64
+        self.physical_addr() + core::mem::offset_of!(Queue, used) as u64
     }
 
     pub fn address(&self) -> u64 {
-        self.paddr()
+        self.physical_addr()
     }
 
-    pub fn as_mut(&mut self) -> &mut Queue {
+    pub fn queue_mut(&mut self) -> &mut Queue {
         self.mem.get_mut()
     }
 
@@ -125,14 +125,14 @@ impl VirtQueue {
     ///
     /// 调用前必须已把描述符表填好；写入后执行 `fence`，保证设备在收到
     /// notify 前能看到全部描述符与 avail 更新。
-    pub fn post_avail(&mut self, head: u16) -> u16 {
-        let queue = self.as_mut();
-        let last_used = queue.used.idx;
+    pub fn post_available(&mut self, head: u16) -> u16 {
+        let queue = self.queue_mut();
+        let last_used = queue.used.index;
 
-        // 环索引按队列大小（RING_SIZE）取模，与设备视角一致。
-        let slot = queue.avail.idx as usize % RING_SIZE;
-        queue.avail.ring[slot] = head;
-        queue.avail.idx = queue.avail.idx.wrapping_add(1);
+        // 环索引按队列大小（VIRTIO_RING_SIZE）取模，与设备视角一致。
+        let slot = queue.available.index as usize % VIRTIO_RING_SIZE;
+        queue.available.ring[slot] = head;
+        queue.available.index = queue.available.index.wrapping_add(1);
 
         fence(Ordering::SeqCst);
         last_used
@@ -142,10 +142,10 @@ impl VirtQueue {
     /// 返回被消费的描述符链信息。
     pub fn wait_used(&mut self, last_used: u16) -> Result<UsedElement, DeviceError> {
         loop {
-            let queue = self.as_mut();
-            let used_idx = unsafe { addr_of!(queue.used.idx).read_volatile() };
+            let queue = self.queue_mut();
+            let used_idx = unsafe { addr_of!(queue.used.index).read_volatile() };
             if used_idx != last_used {
-                let slot = used_idx.wrapping_sub(1) as usize % RING_SIZE;
+                let slot = used_idx.wrapping_sub(1) as usize % VIRTIO_RING_SIZE;
                 let elem = unsafe { addr_of!(queue.used.ring[slot]).read_volatile() };
                 return Ok(elem);
             }
@@ -155,4 +155,4 @@ impl VirtQueue {
     }
 }
 
-pub type Ring<T> = [T; RING_SIZE];
+pub type Ring<T> = [T; VIRTIO_RING_SIZE];

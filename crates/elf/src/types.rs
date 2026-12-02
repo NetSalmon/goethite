@@ -12,7 +12,7 @@
 pub mod program_header;
 
 use goethite_macros::{array_struct, numeric};
-pub use program_header::{ProgramFlags, ProgramHeader, ProgramHeaderIterator, ProgramType};
+pub use program_header::{ProgramFlags, ProgramHeader, ProgramHeaderIter, ProgramType};
 
 /// ELF 加载错误。
 #[derive(Debug, Clone, thiserror::Error)]
@@ -25,7 +25,7 @@ pub enum ElfError {
     Not64Bit,
     /// ELF 不是小端。
     #[error("ELF is not little-endian")]
-    NotLsb,
+    NotLittleEndian,
     /// 不是 RISC-V ELF。
     #[error("not a RISC-V ELF")]
     NotRiscv,
@@ -43,7 +43,7 @@ pub struct ElfHeader {
     /// ELF 标识信息（`e_ident`）。
     pub ident: ElfIdent,
     /// 文件类型（`e_type`）。
-    pub r#type: ElfType,
+    pub elf_type: ElfType,
     /// 目标机器架构（`e_machine`）。
     pub machine: ElfMachine,
     /// 文件版本（`e_version`）。
@@ -61,13 +61,13 @@ pub struct ElfHeader {
     /// 程序头表项大小（`e_phentsize`）。
     pub program_header_entry_size: u16,
     /// 程序头表项数量（`e_phnum`）。
-    pub program_header_num: u16,
+    pub program_header_count: u16,
     /// 节头表项大小（`e_shentsize`）。
     pub section_header_entry_size: u16,
     /// 节头表项数量（`e_shnum`）。
-    pub section_header_num: u16,
+    pub section_header_count: u16,
     /// 节名字符串表在节头表中的下标（`e_shstrndx`）。
-    pub section_header_str_index: u16,
+    pub section_header_string_index: u16,
 }
 
 impl ElfHeader {
@@ -80,11 +80,11 @@ impl ElfHeader {
             return Err(ElfError::NotElf);
         }
 
-        if self.ident.data() != Endianness::LSB {
-            return Err(ElfError::NotLsb);
+        if self.ident.endianness() != Endianness::LITTLE {
+            return Err(ElfError::NotLittleEndian);
         }
 
-        if self.ident.class() != ElfClass::CLASS64 {
+        if self.ident.class() != ElfClass::ELF64 {
             return Err(ElfError::Not64Bit);
         }
 
@@ -334,12 +334,12 @@ numeric! {
 array_struct! {
     pub struct ElfIdent : [u8; 16] {
         class: ElfClass => 4,
-        data: Endianness => 5,
+        endianness: Endianness => 5,
         version => 6,
         os_abi: OsAbi => 7,
         abi_version => 8,
         pad_start => 9,
-        n_index => 15,
+        pad_end => 15,
     }
 }
 
@@ -353,8 +353,8 @@ impl ElfIdent {
 numeric! {
     pub enum ElfClass : u8 {
         NONE = 0,            // Invalid class
-        CLASS32 = 1,         // 32-bit objects
-        CLASS64 = 2,         // 64-bit objects
+        ELF32 = 1,           // 32-bit objects
+        ELF64 = 2,           // 64-bit objects
     }
 }
 
@@ -366,7 +366,7 @@ numeric! {
         LINUX = 3,
         SOLARIS = 6,
         AIX = 7,
-        IRIS = 8,
+        IRIX = 8,
         FREE_BSD = 9,
         TRU64 = 10,
         MODESTO = 11,
@@ -379,7 +379,7 @@ numeric! {
 numeric! {
     pub enum Endianness: u8 {
         NONE = 0,
-        LSB = 1,
-        MSB = 2,
+        LITTLE = 1,
+        BIG = 2,
     }
 }

@@ -11,7 +11,7 @@ use crate::{
     error::Error,
     raw::{
         AUX_ENTRY_SIZE, AuxEntry, HEADER_SIZE, Header, PAIR_SIZE, Pair, STRING_ID_SIZE,
-        STRING_REF_SIZE, StringId, StringRef, le32,
+        STRING_REF_SIZE, StringId, StringRef, read_le32,
     },
 };
 
@@ -46,23 +46,23 @@ impl<'a> StackRef<'a> {
             return Err(Error::BadMagic);
         }
 
-        let total_size = le32(bytes, 8) as usize;
-        let index_offset = le32(bytes, 12) as usize;
-        let envp_offset = le32(bytes, 16) as usize;
-        let auxv_offset = le32(bytes, 20) as usize;
-        let argv_offset = le32(bytes, 24) as usize;
-        let pool_offset = le32(bytes, 28) as usize;
+        let total_size = read_le32(bytes, 8) as usize;
+        let string_table_offset = read_le32(bytes, 12) as usize;
+        let env_offset = read_le32(bytes, 16) as usize;
+        let auxv_offset = read_le32(bytes, 20) as usize;
+        let argv_offset = read_le32(bytes, 24) as usize;
+        let pool_offset = read_le32(bytes, 28) as usize;
 
         if total_size > bytes.len() {
             return Err(Error::Truncated { region: "total" });
         }
-        if index_offset < HEADER_SIZE {
+        if string_table_offset < HEADER_SIZE {
             return Err(Error::InvalidLayout);
         }
         // 各偏移必须单调递增且落在 [HEADER_SIZE, total_size] 内
         let offsets = [
-            index_offset,
-            envp_offset,
+            string_table_offset,
+            env_offset,
             auxv_offset,
             argv_offset,
             pool_offset,
@@ -76,8 +76,8 @@ impl<'a> StackRef<'a> {
             return Err(Error::InvalidLayout);
         }
 
-        let strtable_bytes = &bytes[index_offset..envp_offset];
-        let envp_bytes = &bytes[envp_offset..auxv_offset];
+        let strtable_bytes = &bytes[string_table_offset..env_offset];
+        let envp_bytes = &bytes[env_offset..auxv_offset];
         let auxv_bytes = &bytes[auxv_offset..argv_offset];
         let argv_bytes = &bytes[argv_offset..pool_offset];
         let pool = &bytes[pool_offset..total_size];
@@ -98,15 +98,19 @@ impl<'a> StackRef<'a> {
         }
 
         // 需要把表区域按元素对齐后才能安全地作为切片借出
-        if !is_aligned(bytes.as_ptr(), index_offset, STRING_REF_SIZE) {
+        if !is_aligned(bytes.as_ptr(), string_table_offset, STRING_REF_SIZE) {
             return Err(Error::Misaligned {
                 region: "string_table",
             });
         }
-        if !is_aligned(bytes.as_ptr(), envp_offset, PAIR_SIZE) {
+        if !is_aligned(bytes.as_ptr(), env_offset, PAIR_SIZE) {
             return Err(Error::Misaligned { region: "envp" });
         }
-        if !is_aligned(bytes.as_ptr(), auxv_offset, core::mem::align_of::<AuxEntry>()) {
+        if !is_aligned(
+            bytes.as_ptr(),
+            auxv_offset,
+            core::mem::align_of::<AuxEntry>(),
+        ) {
             return Err(Error::Misaligned { region: "auxv" });
         }
         if !is_aligned(bytes.as_ptr(), argv_offset, STRING_ID_SIZE) {
@@ -115,13 +119,13 @@ impl<'a> StackRef<'a> {
 
         let string_table = unsafe {
             core::slice::from_raw_parts(
-                bytes.as_ptr().add(index_offset) as *const StringRef,
+                bytes.as_ptr().add(string_table_offset) as *const StringRef,
                 strtable_bytes.len() / STRING_REF_SIZE,
             )
         };
         let envp = unsafe {
             core::slice::from_raw_parts(
-                bytes.as_ptr().add(envp_offset) as *const Pair,
+                bytes.as_ptr().add(env_offset) as *const Pair,
                 envp_bytes.len() / PAIR_SIZE,
             )
         };
@@ -141,8 +145,8 @@ impl<'a> StackRef<'a> {
         let header = Header {
             magic: crate::raw::GOETHITE_STACK_MAGIC,
             total_size: total_size as u32,
-            index_offset: index_offset as u32,
-            envp_offset: envp_offset as u32,
+            string_table_offset: string_table_offset as u32,
+            env_offset: env_offset as u32,
             auxv_offset: auxv_offset as u32,
             argv_offset: argv_offset as u32,
             pool_offset: pool_offset as u32,
@@ -169,7 +173,7 @@ impl<'a> StackRef<'a> {
     }
 
     /// 环境变量表。
-    pub fn envp(&self) -> &'a [Pair] {
+    pub fn env_table(&self) -> &'a [Pair] {
         self.envp
     }
 
@@ -179,12 +183,12 @@ impl<'a> StackRef<'a> {
     }
 
     /// 查找指定编号的辅助向量值。若存在多个，返回首次匹配的值。
-    pub fn find_aux(&self, key: u64) -> Option<u64> {
+    pub fn find_auxv(&self, key: u64) -> Option<u64> {
         self.auxv.iter().find(|e| e.key == key).map(|e| e.value)
     }
 
     /// 参数表（`StringId` 列表）。
-    pub fn argv_refs(&self) -> &'a [StringId] {
+    pub fn argv_ids(&self) -> &'a [StringId] {
         self.argv
     }
 
@@ -194,7 +198,7 @@ impl<'a> StackRef<'a> {
     }
 
     /// 参数个数（`argc`）。
-    pub fn argc(&self) -> usize {
+    pub fn arg_count(&self) -> usize {
         self.argv.len()
     }
 

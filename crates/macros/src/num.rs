@@ -70,7 +70,11 @@ macro_rules! define_parse_digit {
                     }
                     (
                         b'0'..=b'1',
-                        ParseState::Base | ParseState::Number | ParseState::LeadingZero | ParseState::Sign | ParseState::Start,
+                        ParseState::Base
+                        | ParseState::Number
+                        | ParseState::LeadingZero
+                        | ParseState::Sign
+                        | ParseState::Start,
                     ) => {
                         status = ParseState::Number;
                         match form {
@@ -90,7 +94,11 @@ macro_rules! define_parse_digit {
                     }
                     (
                         b'0'..=b'7',
-                        ParseState::Base | ParseState::Number | ParseState::LeadingZero | ParseState::Sign | ParseState::Start,
+                        ParseState::Base
+                        | ParseState::Number
+                        | ParseState::LeadingZero
+                        | ParseState::Sign
+                        | ParseState::Start,
                     ) => {
                         status = ParseState::Number;
                         match form {
@@ -108,7 +116,11 @@ macro_rules! define_parse_digit {
                     }
                     (
                         b'0'..=b'9',
-                        ParseState::Base | ParseState::Number | ParseState::LeadingZero | ParseState::Sign | ParseState::Start,
+                        ParseState::Base
+                        | ParseState::Number
+                        | ParseState::LeadingZero
+                        | ParseState::Sign
+                        | ParseState::Start,
                     ) => {
                         status = ParseState::Number;
                         match form {
@@ -123,7 +135,11 @@ macro_rules! define_parse_digit {
                     }
                     (
                         b'a'..=b'f',
-                        ParseState::Base | ParseState::Number | ParseState::LeadingZero | ParseState::Sign | ParseState::Start,
+                        ParseState::Base
+                        | ParseState::Number
+                        | ParseState::LeadingZero
+                        | ParseState::Sign
+                        | ParseState::Start,
                     ) => {
                         status = ParseState::Number;
                         match form {
@@ -135,7 +151,11 @@ macro_rules! define_parse_digit {
                     }
                     (
                         b'A'..=b'F',
-                        ParseState::Base | ParseState::Number | ParseState::LeadingZero | ParseState::Sign | ParseState::Start,
+                        ParseState::Base
+                        | ParseState::Number
+                        | ParseState::LeadingZero
+                        | ParseState::Sign
+                        | ParseState::Start,
                     ) => {
                         status = ParseState::Number;
                         match form {
@@ -202,7 +222,11 @@ macro_rules! define_parse_digit_signed {
                     }
                     (
                         b'0'..=b'1',
-                        ParseState::Base | ParseState::Number | ParseState::LeadingZero | ParseState::Sign | ParseState::Start,
+                        ParseState::Base
+                        | ParseState::Number
+                        | ParseState::LeadingZero
+                        | ParseState::Sign
+                        | ParseState::Start,
                     ) => {
                         status = ParseState::Number;
                         match form {
@@ -222,7 +246,11 @@ macro_rules! define_parse_digit_signed {
                     }
                     (
                         b'0'..=b'7',
-                        ParseState::Base | ParseState::Number | ParseState::LeadingZero | ParseState::Sign | ParseState::Start,
+                        ParseState::Base
+                        | ParseState::Number
+                        | ParseState::LeadingZero
+                        | ParseState::Sign
+                        | ParseState::Start,
                     ) => {
                         status = ParseState::Number;
                         match form {
@@ -240,7 +268,11 @@ macro_rules! define_parse_digit_signed {
                     }
                     (
                         b'0'..=b'9',
-                        ParseState::Base | ParseState::Number | ParseState::LeadingZero | ParseState::Sign | ParseState::Start,
+                        ParseState::Base
+                        | ParseState::Number
+                        | ParseState::LeadingZero
+                        | ParseState::Sign
+                        | ParseState::Start,
                     ) => {
                         status = ParseState::Number;
                         match form {
@@ -255,7 +287,11 @@ macro_rules! define_parse_digit_signed {
                     }
                     (
                         b'a'..=b'f',
-                        ParseState::Base | ParseState::Number | ParseState::LeadingZero | ParseState::Sign | ParseState::Start,
+                        ParseState::Base
+                        | ParseState::Number
+                        | ParseState::LeadingZero
+                        | ParseState::Sign
+                        | ParseState::Start,
                     ) => {
                         status = ParseState::Number;
                         match form {
@@ -267,7 +303,11 @@ macro_rules! define_parse_digit_signed {
                     }
                     (
                         b'A'..=b'F',
-                        ParseState::Base | ParseState::Number | ParseState::LeadingZero | ParseState::Sign | ParseState::Start,
+                        ParseState::Base
+                        | ParseState::Number
+                        | ParseState::LeadingZero
+                        | ParseState::Sign
+                        | ParseState::Start,
                     ) => {
                         status = ParseState::Number;
                         match form {
@@ -288,19 +328,19 @@ macro_rules! define_parse_digit_signed {
     };
 }
 
-define_parse_digit!(parse_digit_u8, u8);
-define_parse_digit!(parse_digit_u16, u16);
-define_parse_digit!(parse_digit_u32, u32);
-define_parse_digit!(parse_digit_u64, u64);
-define_parse_digit!(parse_digit_u128, u128);
-define_parse_digit!(parse_digit_usize, usize);
+define_parse_digit!(parse_u8, u8);
+define_parse_digit!(parse_u16, u16);
+define_parse_digit!(parse_u32, u32);
+define_parse_digit!(parse_u64, u64);
+define_parse_digit!(parse_u128, u128);
+define_parse_digit!(parse_usize, usize);
 
-define_parse_digit_signed!(parse_digit_i8, i8);
-define_parse_digit_signed!(parse_digit_i16, i16);
-define_parse_digit_signed!(parse_digit_i32, i32);
-define_parse_digit_signed!(parse_digit_i64, i64);
-define_parse_digit_signed!(parse_digit_i128, i128);
-define_parse_digit_signed!(parse_digit_isize, isize);
+define_parse_digit_signed!(parse_i8, i8);
+define_parse_digit_signed!(parse_i16, i16);
+define_parse_digit_signed!(parse_i32, i32);
+define_parse_digit_signed!(parse_i64, i64);
+define_parse_digit_signed!(parse_i128, i128);
+define_parse_digit_signed!(parse_isize, isize);
 
 /// 把字符串解析为布尔值，供 `#[const_val]` 在编译期求值。
 ///

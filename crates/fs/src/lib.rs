@@ -23,5 +23,8 @@ pub mod vfs;
 pub use device::{BlockDevice, IoError, IoResult, SECTOR_SIZE, Whence};
 pub use error::{FsError, FsResult};
 pub use path::{Path, PathBuf};
-pub use types::{FileType, Mode, S_IFMT};
-pub use vfs::{DirEntry, FileSystem, FsFactory, Mount, MountFlags, MountInfo, OpenFlags, Stat, Vfs};
+pub use types::{FILE_TYPE_MASK, FileMode, FileType};
+pub use vfs::{
+    AnonDeviceAllocator, DirEntry, FileSystem, FsFactory, Mount, MountFlags, MountInfo, OpenFlags,
+    Stat, Vfs,
+};

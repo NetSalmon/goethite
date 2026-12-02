@@ -51,7 +51,7 @@ extern "C" fn __goethite_libc_start(image: *const u8) -> ! {
             unsafe { env::init_from_stack(&stack) };
 
             // 2. 在堆上构造 NUL 结尾的 C 风格 `argv`
-            let count = stack.argc();
+            let count = stack.arg_count();
             let arr = unsafe { malloc((count + 1) * size_of::<*mut c_char>()) as *mut *mut c_char };
             if !arr.is_null() {
                 for (i, arg) in stack.argv().enumerate() {

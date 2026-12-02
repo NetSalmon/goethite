@@ -147,7 +147,7 @@ pub fn with_vars<R>(f: impl FnOnce(&BTreeMap<String, String>) -> R) -> R {
 
 /// 以当前进程的可变环境变量表执行 `execve`（结构化 `&[(&str, &str)]`，无 `"K=V"` 拼接开销）。
 #[cfg(target_arch = "riscv64")]
-pub fn execve(path: &str, args: &[&str]) -> goethite_abi::SysResult<i32> {
+pub fn execve(path: &str, args: &[&str]) -> goethite_abi::SyscallResult<i32> {
     use goethite_abi::SyscallOps;
     let snapshot = vars();
     let pairs: Vec<(&str, &str)> = snapshot

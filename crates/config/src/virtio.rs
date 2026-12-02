@@ -7,14 +7,14 @@
 use goethite_macros::const_val;
 
 /// virtio-mmio 魔数寄存器（`magic_value`）的期望值（小端 `"virt"`）。
-pub const MAGIC_VALUE: u32 = 0x74726976;
+pub const VIRTIO_MAGIC_VALUE: u32 = 0x74726976;
 
 /// legacy virtio-mmio 传输版本（`version` 寄存器值）。
 pub const VIRTIO_VERSION_LEGACY: u32 = 1;
 
 /// 虚拟队列环的描述符数量（desc / avail / used 三环共用）。
 #[const_val(multiple_of = 2, max = 1024, min = 64)]
-pub const RING_SIZE: usize = 256;
+pub const VIRTIO_RING_SIZE: usize = 256;
 
 /// 单个块设备逻辑扇区的字节数。
 pub const SECTOR_SIZE: usize = 512;

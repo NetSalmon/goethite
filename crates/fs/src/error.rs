@@ -8,10 +8,10 @@ pub enum FsError {
     NotFound,
     /// 路径上的某个分量不是目录（ENOTDIR）。
     #[error("not a directory")]
-    NotDir,
+    NotDirectory,
     /// 目标本身是目录，却按普通文件操作（EISDIR）。
     #[error("is a directory")]
-    IsDir,
+    IsDirectory,
     /// 已存在（EEXIST）。
     #[error("already exists")]
     AlreadyExists,
@@ -44,7 +44,7 @@ pub enum FsError {
     NoSpace,
     /// 参数非法（EINVAL）。
     #[error("invalid argument")]
-    Invalid,
+    InvalidArgument,
     /// 设备 I/O 错误（EIO）。
     #[error("I/O error")]
     Io,
@@ -70,9 +70,9 @@ impl FsError {
             AlreadyExists => 17,    // EEXIST
             CrossDevice => 18,      // EXDEV
             NoDevice => 19,         // ENODEV
-            NotDir => 20,           // ENOTDIR
-            IsDir => 21,            // EISDIR
-            Invalid => 22,          // EINVAL
+            NotDirectory => 20,     // ENOTDIR
+            IsDirectory => 21,      // EISDIR
+            InvalidArgument => 22,  // EINVAL
             NoSpace => 28,          // ENOSPC
             ReadOnly => 30,         // EROFS
             NameTooLong => 36,      // ENAMETOOLONG

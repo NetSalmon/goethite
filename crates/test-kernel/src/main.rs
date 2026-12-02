@@ -30,7 +30,7 @@ impl Platform for SifiveTest {
         if goethite_riscv64::sbi::dbcn::write_bytes(message.as_bytes()).is_err() {
             // 某些固件没有 DBCN，退回 legacy putchar。
             for byte in message.bytes() {
-                goethite_riscv64::sbi::legacy::console_putchar(byte);
+                goethite_riscv64::sbi::legacy::console_put_char(byte);
             }
         }
     }

@@ -1,7 +1,7 @@
 //! 设备驱动注册表与设备-驱动双向匹配。
 //!
 //! [`DRIVERS`] 持有所有已注册的驱动器（[`RegisteredDriver`]）。[`Driver`]
-//! 通过 compatible 串与设备描述（[`DeviceDesc`]）做**双向匹配**：
+//! 通过 compatible 串与设备描述（[`DeviceDescriptor`]）做**双向匹配**：
 //!
 //! - 设备 → 驱动：[`find_driver`] 为一份设备描述挑选优先级最高的驱动；
 //! - 驱动 → 设备：[`match_devices`] 列出某驱动可处理的所有设备描述。
@@ -15,8 +15,8 @@ use alloc::{sync::Arc, vec::Vec};
 use goethite_macros::lazy;
 
 use crate::device::{
-    DEVICE_MANAGER, Device, DeviceError, DeviceNaming, FileType, Major, Mode,
-    desc::{DEVICE_DESC_MANAGER, DeviceDesc, RankedDesc},
+    DEVICE_MANAGER, Device, DeviceError, DeviceNaming, FileType, Major, FileMode,
+    desc::{DEVICE_DESCRIPTOR_MANAGER, DeviceDescriptor, RankedDescriptor},
 };
 
 /// 设备驱动：负责与设备描述匹配，并把匹配到的硬件探测（probe）为 [`Device`] 实例。
@@ -41,7 +41,7 @@ pub trait Driver: Send + Sync {
     ///
     /// 设备 `compatible` 列表越靠前（越具体）的串被匹配到，rank 越大；
     /// 默认实现基于 [`compatibles`](Self::compatibles)。
-    fn rank(&self, desc: &DeviceDesc) -> Option<usize> {
+    fn rank(&self, desc: &DeviceDescriptor) -> Option<usize> {
         let total = desc.compatible.len();
         desc.compatible
             .iter()
@@ -56,23 +56,23 @@ pub trait Driver: Send + Sync {
     }
 
     /// 该驱动是否能处理 `desc`。默认由 [`rank`](Self::rank) 派生。
-    fn matches(&self, desc: &DeviceDesc) -> bool {
+    fn matches(&self, desc: &DeviceDescriptor) -> bool {
         self.rank(desc).is_some()
     }
 
     /// 该驱动所提供设备的文件类型（块设备 / 字符设备等）。
     fn file_type(&self) -> FileType {
-        FileType::CHR
+        FileType::CHAR
     }
 
     /// 该驱动注册到 devfs 时的 Unix 设备命名规则（默认沿用设备描述名）。
     fn naming(&self) -> DeviceNaming {
-        DeviceNaming::DescName
+        DeviceNaming::DescriptorName
     }
 
     /// 该驱动所提供设备的默认访问权限位（默认属主 / 属组 / 其他均可读写）。
-    fn mode(&self) -> Mode {
-        Mode::builder()
+    fn mode(&self) -> FileMode {
+        FileMode::builder()
             .set_file_type(self.file_type())
             .set_user_read(true)
             .set_user_write(true)
@@ -84,7 +84,7 @@ pub trait Driver: Send + Sync {
     }
 
     /// 探测 / 绑定 `desc` 描述的硬件，成功时返回设备实例。
-    fn probe(&self, desc: &Arc<DeviceDesc>) -> Result<Arc<dyn Device>, DeviceError>;
+    fn probe(&self, desc: &Arc<DeviceDescriptor>) -> Result<Arc<dyn Device>, DeviceError>;
 
     /// 解绑设备实例（默认无操作）。
     fn remove(&self, _device: &Arc<dyn Device>) {}
@@ -120,7 +120,7 @@ pub fn register(driver: Arc<dyn Driver>) -> Result<usize, DeviceError> {
 }
 
 /// 设备 → 驱动：为设备描述 `desc` 选出 rank 最高的驱动。
-pub fn find_driver(desc: &DeviceDesc) -> Option<Arc<dyn Driver>> {
+pub fn find_driver(desc: &DeviceDescriptor) -> Option<Arc<dyn Driver>> {
     DRIVERS
         .read()
         .iter()
@@ -135,15 +135,15 @@ pub fn find_driver(desc: &DeviceDesc) -> Option<Arc<dyn Driver>> {
 }
 
 /// 驱动 → 设备：列出驱动 `driver` 能处理的所有设备描述，按优先级从高到低排序。
-pub fn match_devices(driver: &dyn Driver) -> Vec<RankedDesc> {
-    let mut matched: Vec<RankedDesc> = DEVICE_DESC_MANAGER
+pub fn match_devices(driver: &dyn Driver) -> Vec<RankedDescriptor> {
+    let mut matched: Vec<RankedDescriptor> = DEVICE_DESCRIPTOR_MANAGER
         .read()
         .all
         .iter()
         .filter_map(|desc| {
             driver
                 .rank(desc)
-                .map(|rank| RankedDesc::new(desc.clone(), rank))
+                .map(|rank| RankedDescriptor::new(desc.clone(), rank))
         })
         .collect();
     matched.sort_by(|a, b| b.rank.cmp(&a.rank));
@@ -162,7 +162,7 @@ pub fn match_devices(driver: &dyn Driver) -> Vec<RankedDesc> {
 /// 期间持锁。
 pub fn probe_all() -> usize {
     let drivers: Vec<RegisteredDriver> = DRIVERS.read().clone();
-    let descs: Vec<Arc<DeviceDesc>> = DEVICE_DESC_MANAGER.read().all.clone();
+    let descs: Vec<Arc<DeviceDescriptor>> = DEVICE_DESCRIPTOR_MANAGER.read().all.clone();
 
     let mut bound = 0;
     for desc in descs {

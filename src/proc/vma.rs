@@ -21,7 +21,7 @@
 use alloc::{sync::Arc, vec::Vec};
 use core::ptr;
 
-use goethite_config::{BUDDY_MAX_ORDER, PAGE_SIZE, align};
+use goethite_config::{BUDDY_MAX_ORDER, PAGE_SIZE, align_up};
 use goethite_riscv64::addr::{PhysicalAddr, VirtualAddr};
 
 use crate::{
@@ -32,7 +32,7 @@ use crate::{
         page_table::PageTableEntryFlags,
         region::Region,
     },
-    proc::{TaskGroupId, alloc_tgid, free_tgid},
+    proc::{TaskGroupId, alloc_task_group_id, dealloc_task_group_id},
 };
 
 /// 一个虚拟内存区域的类型，决定其后备帧来源与增长行为。
@@ -120,7 +120,7 @@ pub struct LoadSegment {
     /// 段在内存中的虚拟地址（页对齐）。
     pub vaddr: VirtualAddr,
     /// 段在该虚拟地址的字节长度（页对齐）。
-    pub memsz: usize,
+    pub mem_size: usize,
     /// 段在文件中的偏移（无文件内容的段为 0）。
     pub file_offset: usize,
     /// 段权限。
@@ -163,21 +163,21 @@ pub struct MemorySet {
     /// 按虚拟地址抽象的有序 VMA 列表，权威描述进程虚拟布局。
     pub vmas: Vec<Vma>,
     /// 本进程的线程组 id（tgid）：也是集中管理器中该进程地址空间的索引。
-    pub tgid: TaskGroupId,
+    pub task_group_id: TaskGroupId,
 }
 
 impl MemorySet {
     /// 创建一个新进程的内存集合：分配一个进程 id（tgid），并在地址空间管理器中
     /// 为其关联一个新的空地址空间。
-    pub fn new() -> Result<Self, MemorySetError> {
-        let tgid = alloc_tgid().ok_or(MemorySetError::IdExhausted)?;
-        if let Err(e) = ADDRESS_SPACE_MANAGER.write().alloc(tgid) {
-            free_tgid(tgid);
+    pub fn try_new() -> Result<Self, MemorySetError> {
+        let task_group_id = alloc_task_group_id().ok_or(MemorySetError::IdExhausted)?;
+        if let Err(e) = ADDRESS_SPACE_MANAGER.write().alloc(task_group_id) {
+            dealloc_task_group_id(task_group_id);
             return Err(MemorySetError::AddressSpace(e));
         }
         Ok(Self {
             vmas: Vec::new(),
-            tgid,
+            task_group_id,
         })
     }
 
@@ -185,9 +185,15 @@ impl MemorySet {
     ///
     /// 每段都会被分配物理帧、映射进页表并登记为对应的 [`Vma`]。
     pub fn with_segments(segments: &[LoadSegment]) -> Result<Self, MemorySetError> {
-        let mut ms = MemorySet::new()?;
+        let mut ms = MemorySet::try_new()?;
         for seg in segments {
-            ms.add_region(seg.vaddr, seg.memsz, seg.perms, seg.kind, seg.file_offset)?;
+            ms.add_vma(
+                seg.vaddr,
+                seg.mem_size,
+                seg.perms,
+                seg.kind,
+                seg.file_offset,
+            )?;
         }
         Ok(ms)
     }
@@ -199,7 +205,7 @@ impl MemorySet {
     /// 虚拟地址。任何一次分配失败都会回滚已映射部分。
     ///
     /// 内容填充（零 / 文件字节）由调用方决定，本方法只负责映射与登记。
-    pub fn add_region(
+    pub fn add_vma(
         &mut self,
         vaddr: VirtualAddr,
         len: usize,
@@ -207,7 +213,7 @@ impl MemorySet {
         kind: VmaKind,
         file_offset: usize,
     ) -> Result<(), MemorySetError> {
-        let total = align(len.max(1), PAGE_SIZE);
+        let total = align_up(len.max(1), PAGE_SIZE);
         let backing = self.alloc_and_map(vaddr, total, perms)?;
         self.vmas.push(Vma {
             vaddr,
@@ -221,14 +227,14 @@ impl MemorySet {
     }
 
     /// 分配一段零填充的匿名内存（BSS、栈、堆、匿名 `mmap` 的占位实现）。
-    pub fn add_anon(
+    pub fn add_anonymous_vma(
         &mut self,
         vaddr: VirtualAddr,
         len: usize,
         perms: PageTableEntryFlags,
         kind: VmaKind,
     ) -> Result<(), MemorySetError> {
-        self.add_region(vaddr, len, perms, kind, 0)
+        self.add_vma(vaddr, len, perms, kind, 0)
     }
 
     /// 按 2 的幂次块贪心分配并映射 `/span/` 字节的物理帧，返回登记好的后备块列表。
@@ -241,7 +247,7 @@ impl MemorySet {
         span: usize,
         perms: PageTableEntryFlags,
     ) -> Result<Vec<MappedRegion>, MemorySetError> {
-        let total = align(span.max(1), PAGE_SIZE);
+        let total = align_up(span.max(1), PAGE_SIZE);
         let mut remaining = total;
         let mut backing: Vec<MappedRegion> = Vec::new();
 
@@ -253,30 +259,30 @@ impl MemorySet {
             let order = (pages.ilog2() as usize).min(BUDDY_MAX_ORDER - 1);
             let block = order_size(order);
 
-            let region = match Region::new(order) {
+            let region = match Region::try_new(order) {
                 Some(r) => Arc::new(r),
                 None => {
                     for mr in &backing {
                         for off in (0..mr.region.byte_size()).step_by(PAGE_SIZE) {
-                            mgr.unmap(self.tgid, mr.vaddr.add::<u8>(off)).ok();
+                            mgr.unmap(self.task_group_id, mr.vaddr.add::<u8>(off)).ok();
                         }
                     }
                     return Err(MemorySetError::Alloc(AllocError::OutOfMemory));
                 }
             };
-            let pa = region.as_phys_addr();
+            let pa = region.physical_addr();
 
             let mut mapped_bytes = 0usize;
             while mapped_bytes < block {
                 let page_va = vaddr.add::<u8>(mapped_bytes);
                 let page_pa = pa.add::<u8>(mapped_bytes);
-                if let Err(e) = mgr.map(self.tgid, page_va, page_pa, perms) {
+                if let Err(e) = mgr.map(self.task_group_id, page_va, page_pa, perms) {
                     for off in (0..mapped_bytes).step_by(PAGE_SIZE) {
-                        mgr.unmap(self.tgid, vaddr.add::<u8>(off)).ok();
+                        mgr.unmap(self.task_group_id, vaddr.add::<u8>(off)).ok();
                     }
                     for mr in &backing {
                         for off in (0..mr.region.byte_size()).step_by(PAGE_SIZE) {
-                            mgr.unmap(self.tgid, mr.vaddr.add::<u8>(off)).ok();
+                            mgr.unmap(self.task_group_id, mr.vaddr.add::<u8>(off)).ok();
                         }
                     }
                     return Err(MemorySetError::AddressSpace(e));
@@ -304,7 +310,7 @@ impl MemorySet {
     /// 地址返回 [`MemorySetError::Unmapped`]。
     pub fn handle_page_fault(&mut self, fault_addr: VirtualAddr) -> Result<(), MemorySetError> {
         let fault = usize::from(fault_addr);
-        let page = align(fault, PAGE_SIZE);
+        let page = align_up(fault, PAGE_SIZE);
 
         // 栈向低地址增长：地址落在栈起点之下时，先扩展栈 VMA。
         if let Some(sidx) = self.vmas.iter().position(|v| v.kind == VmaKind::Stack) {
@@ -363,7 +369,7 @@ impl MemorySet {
     /// 扩展堆：把堆 VMA 的末端上移到 `new_brk`，并映射新增范围。
     ///
     /// 只支持增长；收缩（释放多出的帧）留给调用方在确定不再需要时自行 `unmap` 处理。
-    pub fn set_brk(&mut self, new_brk: VirtualAddr) -> Result<(), MemorySetError> {
+    pub fn set_heap_break(&mut self, new_brk: VirtualAddr) -> Result<(), MemorySetError> {
         let idx = self
             .vmas
             .iter()
@@ -376,7 +382,7 @@ impl MemorySet {
             return Ok(());
         }
 
-        let growth = align(new_end - cur_end, PAGE_SIZE);
+        let growth = align_up(new_end - cur_end, PAGE_SIZE);
         let map_va = VirtualAddr::from(cur_end);
         let perms = self.vmas[idx].perms;
         let mut new_backing = self.alloc_and_map(map_va, growth, perms)?;
@@ -391,7 +397,7 @@ impl MemorySet {
     pub fn satp(&self) -> u64 {
         ADDRESS_SPACE_MANAGER
             .read()
-            .satp(self.tgid)
+            .satp(self.task_group_id)
             .expect("tgid address space must exist")
     }
 
@@ -401,7 +407,7 @@ impl MemorySet {
     ///
     /// 调用方需保证处理好切换地址空间带来的地址冲突风险。
     pub unsafe fn activate(&self) -> Result<(), MemorySetError> {
-        unsafe { ADDRESS_SPACE_MANAGER.read().activate(self.tgid) }?;
+        unsafe { ADDRESS_SPACE_MANAGER.read().activate(self.task_group_id) }?;
         Ok(())
     }
 
@@ -411,14 +417,17 @@ impl MemorySet {
     ///   父子双方可写页标记为 `W=0, COW=1`；
     /// - 克隆全部 [`Vma`]（其 `backing` 通过 `Arc<Region>` 增加物理帧引用计数）。
     pub fn fork_cow(&mut self) -> Result<Self, MemorySetError> {
-        let child_tgid = alloc_tgid().ok_or(MemorySetError::IdExhausted)?;
-        if let Err(e) = ADDRESS_SPACE_MANAGER.write().fork_cow(self.tgid, child_tgid) {
-            free_tgid(child_tgid);
+        let child_tgid = alloc_task_group_id().ok_or(MemorySetError::IdExhausted)?;
+        if let Err(e) = ADDRESS_SPACE_MANAGER
+            .write()
+            .fork_cow(self.task_group_id, child_tgid)
+        {
+            dealloc_task_group_id(child_tgid);
             return Err(MemorySetError::AddressSpace(e));
         }
         Ok(Self {
             vmas: self.vmas.clone(),
-            tgid: child_tgid,
+            task_group_id: child_tgid,
         })
     }
 
@@ -434,13 +443,13 @@ impl MemorySet {
         // 先检查页表项是否有效且带 COW 标志，并取出旧物理页号。
         let old_pa = {
             let mgr = ADDRESS_SPACE_MANAGER.read();
-            let Some(aspace) = mgr.user(self.tgid) else {
+            let Some(aspace) = mgr.user(self.task_group_id) else {
                 return Err(MemorySetError::AddressSpace(AddressSpaceError::NotFound));
             };
             let Some(pte) = aspace.pte(page_va) else {
                 return Ok(false);
             };
-            if !pte.validate() || !pte.cow() {
+            if !pte.valid() || !pte.cow() {
                 return Ok(false);
             }
             let mut pa = PhysicalAddr::new();
@@ -462,17 +471,17 @@ impl MemorySet {
         {
             ADDRESS_SPACE_MANAGER
                 .write()
-                .resolve_cow(self.tgid, page_va, None)?;
+                .resolve_cow(self.task_group_id, page_va, None)?;
             return Ok(true);
         }
 
         // 否则分配新的 4 KiB 物理页，复制旧页内容，并重映射为独占可写页。
         let new_region =
-            Arc::new(Region::new(0).ok_or(MemorySetError::Alloc(AllocError::OutOfMemory))?);
-        let new_pa = new_region.as_phys_addr();
+            Arc::new(Region::try_new(0).ok_or(MemorySetError::Alloc(AllocError::OutOfMemory))?);
+        let new_pa = new_region.physical_addr();
         unsafe {
             ptr::copy_nonoverlapping(
-                old_pa.as_vaddr().as_ptr::<u8>(),
+                old_pa.to_virtual_addr().as_ptr::<u8>(),
                 new_region.as_mut_ptr::<u8>(),
                 PAGE_SIZE,
             );
@@ -480,7 +489,7 @@ impl MemorySet {
 
         ADDRESS_SPACE_MANAGER
             .write()
-            .resolve_cow(self.tgid, page_va, Some(new_pa))?;
+            .resolve_cow(self.task_group_id, page_va, Some(new_pa))?;
 
         let mapped = MappedRegion {
             region: new_region,
@@ -495,15 +504,13 @@ impl MemorySet {
         Ok(true)
     }
 
-    /// 用新加载的 `other` 原地替换当前 [`MemorySet`] 的地址空间与 VMA，保留原有的 `self.tgid`。
+    /// 用新加载的 `other` 原地替换当前 [`MemorySet`] 的地址空间与 VMA，保留原有的 `self.task_group_id`。
     ///
-    /// 用于 `execve`：避免在任务存活期间释放原 `tgid` 导致后续 `alloc_tgid` 复用冲突。
+    /// 用于 `execve`：避免在任务存活期间释放原 `tgid` 导致后续 `alloc_task_group_id` 复用冲突。
     pub fn replace_with(&mut self, mut other: MemorySet) {
-        ADDRESS_SPACE_MANAGER
-            .write()
-            .replace(self.tgid, other.tgid);
+        ADDRESS_SPACE_MANAGER.write().replace(self.task_group_id, other.task_group_id);
         self.vmas = core::mem::take(&mut other.vmas);
-        free_tgid(other.tgid);
+        dealloc_task_group_id(other.task_group_id);
         core::mem::forget(other);
     }
 }
@@ -516,7 +523,7 @@ impl Drop for MemorySet {
     /// 应改为在 [`AddressSpaceManager`](crate::mm::address_space::AddressSpaceManager) 中做引用
     /// 计数，而不要在此直接 `free`。
     fn drop(&mut self) {
-        ADDRESS_SPACE_MANAGER.write().free(self.tgid);
-        free_tgid(self.tgid);
+        ADDRESS_SPACE_MANAGER.write().dealloc(self.task_group_id);
+        dealloc_task_group_id(self.task_group_id);
     }
 }

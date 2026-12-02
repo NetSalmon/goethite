@@ -82,7 +82,7 @@ impl Stack {
     /// 池中若含非法 UTF-8，会返回 [`Error::NotUtf8`] 而不是 panic。
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
         let view = StackRef::parse(bytes)?;
-        let mut argv = Vec::with_capacity(view.argc());
+        let mut argv = Vec::with_capacity(view.arg_count());
         for entry in view.try_argv() {
             argv.push(entry?.to_string());
         }

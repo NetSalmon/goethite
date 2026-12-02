@@ -3,7 +3,7 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use c::{
     alloc::{calloc, free, malloc, realloc},
     env::{clearenv, environ, getenv, init_from_stack, putenv, setenv, unsetenv},
-    errno::get_errno,
+    errno::current_errno,
     stdlib::atoi,
     string::{memcmp, memcpy, memmove, memset, strchr, strcmp, strcpy, strlen, strncmp},
 };
@@ -62,9 +62,17 @@ fn string_and_mem_functions() {
         assert_eq!(&buf, b"ababcd");
 
         let mut dst2 = [0u8; 6];
-        memcpy(dst2.as_mut_ptr() as *mut c_void, buf.as_ptr() as *const c_void, 6);
+        memcpy(
+            dst2.as_mut_ptr() as *mut c_void,
+            buf.as_ptr() as *const c_void,
+            6,
+        );
         assert_eq!(
-            memcmp(dst2.as_ptr() as *const c_void, buf.as_ptr() as *const c_void, 6),
+            memcmp(
+                dst2.as_ptr() as *const c_void,
+                buf.as_ptr() as *const c_void,
+                6
+            ),
             0
         );
 
@@ -157,7 +165,7 @@ fn posix_common_env_vars_pwd_path_home_user() {
         // 非法键名返回 -1 且设置 EINVAL
         let bad = CString::new("PATH=/bad").unwrap();
         assert_eq!(setenv(bad.as_ptr(), v_etc.as_ptr(), 1), -1);
-        assert_eq!(get_errno(), PosixErrno::EINVAL.0 as i32);
+        assert_eq!(current_errno(), PosixErrno::EINVAL.0 as i32);
 
         // putenv 新增 TERM
         let mut kv_term = b"TERM=xterm-256color\0".to_vec();

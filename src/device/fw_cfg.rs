@@ -11,25 +11,25 @@ use core::sync::atomic::{Ordering, fence};
 use crate::{
     device::{
         DeviceInfo,
-        desc::{DEVICE_DESC_MANAGER, DeviceDesc},
-        virt_to_phys,
+        desc::{DEVICE_DESCRIPTOR_MANAGER, DeviceDescriptor},
+        virtual_to_physical,
     },
     mmio_regs,
 };
 
 /// fw_cfg 文件目录（file directory）的固定 selector。
-pub const FW_CFG_FILE_DIR: u16 = 0x19;
+pub const FILE_DIRECTORY_SELECTOR: u16 = 0x19;
 
-const FW_CFG_DMA_CTL_ERROR: u32 = 0x01;
-const FW_CFG_DMA_CTL_READ: u32 = 0x02;
-const FW_CFG_DMA_CTL_SKIP: u32 = 0x04;
-const FW_CFG_DMA_CTL_SELECT: u32 = 0x08;
-const FW_CFG_DMA_CTL_WRITE: u32 = 0x10;
+const DMA_CONTROL_ERROR: u32 = 0x01;
+const DMA_CONTROL_READ: u32 = 0x02;
+const DMA_CONTROL_SKIP: u32 = 0x04;
+const DMA_CONTROL_SELECT: u32 = 0x08;
+const DMA_CONTROL_WRITE: u32 = 0x10;
 
 /// 文件目录条目固定大小：size(4) + select(2) + reserved(2) + name(56)。
-const FW_CFG_FILE_ENTRY_SIZE: usize = 64;
+const FILE_ENTRY_SIZE: usize = 64;
 /// 默认文件槽位数（与 QEMU `x-file-slots` 默认值一致）。
-const FW_CFG_FILE_SLOTS: u32 = 0x20;
+const FILE_SLOTS: u32 = 0x20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FwCfgError {
@@ -49,14 +49,14 @@ pub struct FwCfg {
 mmio_regs! {
     FwCfg: [
         data: u64 => 0x00,
-        ctl: u16 => 0x08,
+        control: u16 => 0x08,
         dma: u64 => 0x10,
     ]
 }
 
 /// DMA 访问结构（QEMU 以大端读取 / 回写）。
 #[repr(C, align(8))]
-struct FwCfgDmaAccess {
+struct DmaAccess {
     control: u32,
     length: u32,
     address: u64,
@@ -64,23 +64,23 @@ struct FwCfgDmaAccess {
 
 impl FwCfg {
     /// 从设备描述构造 fw_cfg（要求存在 MMIO 窗口）。
-    pub fn from_desc(desc: &DeviceDesc) -> Option<Self> {
+    pub fn from_descriptor(desc: &DeviceDescriptor) -> Option<Self> {
         Some(Self {
-            device: DeviceInfo::from_desc(desc)?,
+            device: DeviceInfo::from_descriptor(desc)?,
         })
     }
 
     /// 从设备描述管理器探测 fw_cfg（compatible `qemu,fw-cfg-mmio`）。
     pub fn probe() -> Option<Self> {
-        let desc = DEVICE_DESC_MANAGER
+        let desc = DEVICE_DESCRIPTOR_MANAGER
             .read()
             .by_compatible
             .get("qemu,fw-cfg-mmio")?
             .first()?
-            .desc
+            .descriptor
             .clone();
 
-        Self::from_desc(&desc)
+        Self::from_descriptor(&desc)
     }
 
     /// 一次 DMA 传输：`control` 含方向与 selector（高 16 位），数据位于
@@ -90,10 +90,10 @@ impl FwCfg {
             return Err(FwCfgError::NoDma);
         }
 
-        let access = FwCfgDmaAccess {
+        let access = DmaAccess {
             control: control.to_be(),
             length: (buf.len() as u32).to_be(),
-            address: (virt_to_phys(buf.as_ptr() as usize) as u64).to_be(),
+            address: (virtual_to_physical(buf.as_ptr() as usize) as u64).to_be(),
         };
 
         // 先让结构体内容对设备可见，再写入 DMA 地址寄存器触发传输。
@@ -101,7 +101,7 @@ impl FwCfg {
         // 的字节按大端解释，因此这里要把地址字节序反转后再写入。
         fence(Ordering::SeqCst);
         self.write_dma(
-            (virt_to_phys(&access as *const FwCfgDmaAccess as usize) as u64).swap_bytes(),
+            (virtual_to_physical(&access as *const DmaAccess as usize) as u64).swap_bytes(),
         );
 
         // 轮询 control：QEMU 完成后回写 0（成功）或 ERROR 位（失败）。
@@ -115,7 +115,7 @@ impl FwCfg {
                 fence(Ordering::SeqCst);
                 return Ok(());
             }
-            if ctl & FW_CFG_DMA_CTL_ERROR != 0 {
+            if ctl & DMA_CONTROL_ERROR != 0 {
                 return Err(FwCfgError::Io);
             }
             core::hint::spin_loop();
@@ -125,13 +125,13 @@ impl FwCfg {
 
     /// 读取指定 selector 的文件内容到 `buf`。
     pub fn read(&self, selector: u16, buf: &mut [u8]) -> Result<(), FwCfgError> {
-        let control = ((selector as u32) << 16) | FW_CFG_DMA_CTL_SELECT | FW_CFG_DMA_CTL_READ;
+        let control = ((selector as u32) << 16) | DMA_CONTROL_SELECT | DMA_CONTROL_READ;
         self.dma_transfer(control, buf)
     }
 
     /// 写入指定 selector 的文件内容（要求一次性写满整个文件）。
     pub fn write(&self, selector: u16, buf: &[u8]) -> Result<(), FwCfgError> {
-        let control = ((selector as u32) << 16) | FW_CFG_DMA_CTL_SELECT | FW_CFG_DMA_CTL_WRITE;
+        let control = ((selector as u32) << 16) | DMA_CONTROL_SELECT | DMA_CONTROL_WRITE;
         self.dma_transfer(control, buf)
     }
 
@@ -140,18 +140,18 @@ impl FwCfg {
     /// 目录数据由设备经 DMA 写入 `dir`，编译器无法感知该外部写，因此
     /// 读取一律走易失读，避免被优化缓存或重排。
     pub fn find_file(&self, name: &str) -> Option<(u16, u32)> {
-        let mut dir = [0u8; 4 + FW_CFG_FILE_ENTRY_SIZE * FW_CFG_FILE_SLOTS as usize];
-        if self.read(FW_CFG_FILE_DIR, &mut dir).is_err() {
+        let mut dir = [0u8; 4 + FILE_ENTRY_SIZE * FILE_SLOTS as usize];
+        if self.read(FILE_DIRECTORY_SELECTOR, &mut dir).is_err() {
             return None;
         }
 
         let count = read_be32(&dir, 0);
-        if count > FW_CFG_FILE_SLOTS {
+        if count > FILE_SLOTS {
             return None;
         }
 
         for i in 0..count as usize {
-            let base = 4 + i * FW_CFG_FILE_ENTRY_SIZE;
+            let base = 4 + i * FILE_ENTRY_SIZE;
             let size = read_be32(&dir, base);
             let select = read_be16(&dir, base + 4);
             // name 为 56 字节 NUL 结尾字符串。

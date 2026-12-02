@@ -10,15 +10,15 @@ use goethite_fs::{
 };
 
 use super::{
-    DiskInode, File, FileType, MinixFs, Mode,
-    types::{DirEntryRaw, MinixFsMagic},
+    DiskInode, File, FileType, MinixFs, FileMode,
+    types::{RawDirEntry, MinixFsMagic},
 };
 
 impl<T> MinixFs<T> {
     /// 把展开后的数据块号列表 `zones` 写回 inode 的 zone 数组与间接块表。
     ///
     /// `zones[0..7]` 对应直接块，`zones[7..7+per]` 走一级间接块，
-    /// 其余走二级间接块；必要时会分配间接块并更新 `inode.zone[7]` /
+    /// 其余走二级间接块；必要时会分配间接块并更新 `inode.zones[7]` /
     /// `zone[8]`。磁盘空间不足时提前返回（已分配的块不会回收）。
     ///
     /// 需要调用方已持锁（`device` 为块设备守卫）。
@@ -31,11 +31,11 @@ impl<T> MinixFs<T> {
     where
         T: BlockDevice,
     {
-        let zone_size = self.superblock.zone_size();
+        let zone_size = self.super_block.zone_size();
         let per = zone_size / size_of::<u16>(); // 每个间接块可容纳的块号数
 
         // 直接块：zone[0..7]。
-        for (i, slot) in inode.zone[..MINIX_DIRECT_ZONES].iter_mut().enumerate() {
+        for (i, slot) in inode.zones[..MINIX_DIRECT_ZONES].iter_mut().enumerate() {
             *slot = zones.get(i).copied().unwrap_or(0);
         }
 
@@ -43,32 +43,32 @@ impl<T> MinixFs<T> {
         let single_start = MINIX_DIRECT_ZONES;
         let single_end = MINIX_DIRECT_ZONES + per;
         if zones.len() <= single_start {
-            inode.zone[MINIX_DIRECT_ZONES] = 0;
+            inode.zones[MINIX_DIRECT_ZONES] = 0;
         } else {
             let mut table = zones[single_start..zones.len().min(single_end)].to_vec();
             table.resize(per, 0);
-            if inode.zone[MINIX_DIRECT_ZONES] == 0 {
+            if inode.zones[MINIX_DIRECT_ZONES] == 0 {
                 let Some(ind) = self.alloc_zone(device)? else {
                     return Ok(()); // 磁盘已满，无法建立间接块
                 };
-                inode.zone[MINIX_DIRECT_ZONES] = ind;
+                inode.zones[MINIX_DIRECT_ZONES] = ind;
             }
-            self.write_zone_table(device, inode.zone[MINIX_DIRECT_ZONES], &table)?;
+            self.write_zone_table(device, inode.zones[MINIX_DIRECT_ZONES], &table)?;
         }
 
         // 二级间接：zone[8]。
         let double_start = single_end;
         if zones.len() <= double_start {
-            inode.zone[MINIX_DIRECT_ZONES + 1] = 0;
+            inode.zones[MINIX_DIRECT_ZONES + 1] = 0;
         } else {
-            if inode.zone[MINIX_DIRECT_ZONES + 1] == 0 {
+            if inode.zones[MINIX_DIRECT_ZONES + 1] == 0 {
                 let Some(ind) = self.alloc_zone(device)? else {
                     return Ok(());
                 };
-                inode.zone[MINIX_DIRECT_ZONES + 1] = ind;
+                inode.zones[MINIX_DIRECT_ZONES + 1] = ind;
                 self.write_zone_table(device, ind, &vec![0u16; per])?;
             }
-            let mut dbl = self.read_zone_table(device, inode.zone[MINIX_DIRECT_ZONES + 1])?;
+            let mut dbl = self.read_zone_table(device, inode.zones[MINIX_DIRECT_ZONES + 1])?;
             for (i, group) in zones[double_start..].chunks(per).enumerate() {
                 if i >= per {
                     break; // 超出二级间接容量
@@ -86,7 +86,7 @@ impl<T> MinixFs<T> {
                 table.resize(per, 0);
                 self.write_zone_table(device, ind, &table)?;
             }
-            self.write_zone_table(device, inode.zone[MINIX_DIRECT_ZONES + 1], &dbl)?;
+            self.write_zone_table(device, inode.zones[MINIX_DIRECT_ZONES + 1], &dbl)?;
         }
 
         Ok(())
@@ -101,17 +101,17 @@ impl<T> MinixFs<T> {
     where
         T: BlockDevice,
     {
-        if !self.valid_name(name) {
+        if !self.is_valid_name(name) {
             return Ok(None);
         }
 
-        let mode = Mode::from((u16::from(FileType::REG)) << 12 | 0o644);
-        let mut dev = self.lock();
+        let mode = FileMode::from((u16::from(FileType::REGULAR)) << 12 | 0o644);
+        let mut dev = self.write_lock();
         let Some(ino) = self.alloc_empty_inode(mode, &dev)? else {
             return Ok(None);
         };
 
-        if let Err(err) = self.add_dir_entry_at(dir_ino, name, ino, &dev) {
+        if let Err(err) = self.add_dir_entry_locked(dir_ino, name, ino, &dev) {
             let _ = self.free_inode(ino, &dev);
             return Err(err);
         }
@@ -127,23 +127,23 @@ impl<T> MinixFs<T> {
     where
         T: BlockDevice,
     {
-        if !self.valid_name(name) || old_ino == 0 || old_ino > self.superblock.ninodes {
+        if !self.is_valid_name(name) || old_ino == 0 || old_ino > self.super_block.inode_count {
             return Ok(false);
         }
 
-        let mut dev = self.lock();
+        let mut dev = self.write_lock();
         let inode = self.read_inode(old_ino, &dev)?;
-        if inode.nlinks == 0 || inode.nlinks == u8::MAX {
+        if inode.link_count == 0 || inode.link_count == u8::MAX {
             return Ok(false); // inode 未分配，或链接数已达上限
         }
-        if inode.mode.file_type() == FileType::DIR {
+        if inode.mode.file_type() == FileType::DIRECTORY {
             return Ok(false); // 目录不能硬链接
         }
 
-        self.add_dir_entry_at(dir_ino, name, old_ino, &dev)?;
+        self.add_dir_entry_locked(dir_ino, name, old_ino, &dev)?;
 
         let mut updated = inode;
-        updated.nlinks += 1;
+        updated.link_count += 1;
         self.write_inode(old_ino, &updated, &dev)?;
         Ok(true)
     }
@@ -157,18 +157,18 @@ impl<T> MinixFs<T> {
     where
         T: BlockDevice,
     {
-        if !self.valid_name(name) {
+        if !self.is_valid_name(name) {
             return Ok(false);
         }
 
-        let mut dev = self.lock();
+        let mut dev = self.write_lock();
 
         // 先只读定位目标 inode 并检查类型，避免“删了目录项再回滚”。
         let Some(ino) = self.find_dir_entry_ino(dir_ino, name, &dev)? else {
             return Ok(false);
         };
         let inode = self.read_inode(ino, &dev)?;
-        if inode.mode.file_type() == FileType::DIR {
+        if inode.mode.file_type() == FileType::DIRECTORY {
             return Ok(false);
         }
 
@@ -176,12 +176,12 @@ impl<T> MinixFs<T> {
             return Ok(false);
         }
 
-        let nlinks = inode.nlinks.saturating_sub(1);
-        if nlinks == 0 {
-            self.free_inode_blocks_at(ino, &dev)?;
+        let link_count = inode.link_count.saturating_sub(1);
+        if link_count == 0 {
+            self.free_inode_blocks_locked(ino, &dev)?;
         } else {
             let mut updated = inode;
-            updated.nlinks = nlinks;
+            updated.link_count = link_count;
             self.write_inode(ino, &updated, &dev)?;
         }
         Ok(true)
@@ -194,15 +194,15 @@ impl<T> MinixFs<T> {
     where
         T: BlockDevice,
     {
-        if !self.valid_name(name) || target.is_empty() {
+        if !self.is_valid_name(name) || target.is_empty() {
             return Ok(None);
         }
 
-        let mode = Mode::from((u16::from(FileType::LNK)) << 12 | 0o777);
+        let mode = FileMode::from((u16::from(FileType::SYMLINK)) << 12 | 0o777);
 
         // Phase 1：分配 inode 并读取其磁盘 inode（临时持锁）。
         let (ino, inode) = {
-            let mut dev = self.lock();
+            let mut dev = self.write_lock();
             let Some(ino) = self.alloc_empty_inode(mode, &dev)? else {
                 return Ok(None);
             };
@@ -215,7 +215,7 @@ impl<T> MinixFs<T> {
             PathBuf::new(),
             ino,
             inode,
-            self.superblock.zone_size(),
+            self.super_block.zone_size(),
             Vec::new(),
         );
         let done = match file.write_at(target.as_bytes(), 0) {
@@ -239,8 +239,8 @@ impl<T> MinixFs<T> {
     }
 
     /// 名字是否合法：非空、长度不超限、不含路径分隔符。
-    fn valid_name(&self, name: &str) -> bool {
-        let max_name = match self.superblock.magic {
+    fn is_valid_name(&self, name: &str) -> bool {
+        let max_name = match self.super_block.magic {
             MinixFsMagic::V1_30 => 30,
             _ => 14,
         };
@@ -249,14 +249,14 @@ impl<T> MinixFs<T> {
 
     /// 单个目录项的字节数（2 + 文件名长度）。
     fn entry_size(&self) -> usize {
-        match self.superblock.magic {
-            MinixFsMagic::V1_30 => size_of::<DirEntryRaw<30>>(),
-            _ => size_of::<DirEntryRaw<14>>(),
+        match self.super_block.magic {
+            MinixFsMagic::V1_30 => size_of::<RawDirEntry<30>>(),
+            _ => size_of::<RawDirEntry<14>>(),
         }
     }
 
-    /// 分配一个空 inode（size 0、nlinks 1、无数据块）并写回，返回 inode 号。
-    fn alloc_empty_inode(&self, mode: Mode, device: &T) -> IoResult<Option<u16>>
+    /// 分配一个空 inode（size 0、link_count 1、无数据块）并写回，返回 inode 号。
+    fn alloc_empty_inode(&self, mode: FileMode, device: &T) -> IoResult<Option<u16>>
     where
         T: BlockDevice,
     {
@@ -267,10 +267,10 @@ impl<T> MinixFs<T> {
             mode,
             uid: 0,
             size: 0,
-            mtime: 0,
+            modified_time: 0,
             gid: 0,
-            nlinks: 1,
-            zone: [0; 9],
+            link_count: 1,
+            zones: [0; 9],
         };
         self.write_inode(ino, &inode, device)?;
         Ok(Some(ino))
@@ -282,7 +282,7 @@ impl<T> MinixFs<T> {
         T: BlockDevice,
     {
         let entry_size = self.entry_size();
-        let zone_size = self.superblock.zone_size();
+        let zone_size = self.super_block.zone_size();
         let dir = self.read_inode(dir_ino, device)?;
 
         for zone in self.data_zones(&dir, device)? {
@@ -307,7 +307,7 @@ impl<T> MinixFs<T> {
         T: BlockDevice,
     {
         let entry_size = self.entry_size();
-        let zone_size = self.superblock.zone_size();
+        let zone_size = self.super_block.zone_size();
         let dir = self.read_inode(dir_ino, device)?;
 
         for zone in self.data_zones(&dir, device)? {
@@ -330,7 +330,7 @@ impl<T> MinixFs<T> {
 
     /// 释放 inode 占用的全部数据块与间接块，清零并释放 inode 位图。
     /// 需要调用方已持锁。
-    fn free_inode_blocks_at(&self, ino: u16, device: &T) -> IoResult<()>
+    fn free_inode_blocks_locked(&self, ino: u16, device: &T) -> IoResult<()>
     where
         T: BlockDevice,
     {
@@ -339,24 +339,24 @@ impl<T> MinixFs<T> {
         for zone in self.data_zones(&inode, device)? {
             self.free_zone(zone, device)?;
         }
-        if inode.zone[7] != 0 {
-            self.free_zone(inode.zone[7], device)?; // 一级间接块
+        if inode.zones[7] != 0 {
+            self.free_zone(inode.zones[7], device)?; // 一级间接块
         }
-        if inode.zone[8] != 0 {
-            for ind in self.zone_table(device, inode.zone[8])? {
+        if inode.zones[8] != 0 {
+            for ind in self.zone_table(device, inode.zones[8])? {
                 self.free_zone(ind, device)?; // 二级间接块指向的一级间接块
             }
-            self.free_zone(inode.zone[8], device)?; // 二级间接块
+            self.free_zone(inode.zones[8], device)?; // 二级间接块
         }
 
         let zero = DiskInode {
-            mode: Mode::from(0),
+            mode: FileMode::from(0),
             uid: 0,
             size: 0,
-            mtime: 0,
+            modified_time: 0,
             gid: 0,
-            nlinks: 0,
-            zone: [0; 9],
+            link_count: 0,
+            zones: [0; 9],
         };
         self.write_inode(ino, &zero, device)?;
         self.free_inode(ino, device)?;
@@ -369,8 +369,8 @@ impl<T> MinixFs<T> {
     where
         T: BlockDevice,
     {
-        let mut dev = self.lock();
-        self.free_inode_blocks_at(ino, &dev)
+        let mut dev = self.write_lock();
+        self.free_inode_blocks_locked(ino, &dev)
     }
 
     /// 从固定宽度的名字字段中取出 `NUL` 结尾的名字。
@@ -383,12 +383,12 @@ impl<T> MinixFs<T> {
     ///
     /// 逐块查找空闲槽位（`ino == 0`），不够时分配并追加新数据块；目录
     /// 的 inode 与间接块表同步写回。需要调用方已持锁。
-    fn add_dir_entry_at(&self, dir_ino: u16, name: &str, new_ino: u16, device: &T) -> IoResult<()>
+    fn add_dir_entry_locked(&self, dir_ino: u16, name: &str, new_ino: u16, device: &T) -> IoResult<()>
     where
         T: BlockDevice,
     {
         let entry_size = self.entry_size();
-        let zone_size = self.superblock.zone_size();
+        let zone_size = self.super_block.zone_size();
         let mut dir = self.read_inode(dir_ino, device)?;
         let mut zones = self.data_zones(&dir, device)?;
 
@@ -433,8 +433,8 @@ impl<T> MinixFs<T> {
     where
         T: BlockDevice,
     {
-        let mut dev = self.lock();
-        self.add_dir_entry_at(dir_ino, name, new_ino, &dev)
+        let mut dev = self.write_lock();
+        self.add_dir_entry_locked(dir_ino, name, new_ino, &dev)
     }
 
     /// 把 `(ino, name)` 写入目录块 `block` 的 `offset` 字节偏移处的槽位
@@ -455,19 +455,19 @@ impl<T> MinixFs<T> {
     where
         T: BlockDevice,
     {
-        if !self.valid_name(name) {
+        if !self.is_valid_name(name) {
             return Ok(None);
         }
 
-        let mode = Mode::from((u16::from(FileType::DIR)) << 12 | 0o755);
-        let mut dev = self.lock();
+        let mode = FileMode::from((u16::from(FileType::DIRECTORY)) << 12 | 0o755);
+        let mut dev = self.write_lock();
         let Some(ino) = self.alloc_empty_inode(mode, &dev)? else {
             return Ok(None);
         };
 
         // 分配新目录的第一个数据块，写入 `.` 与 `..`。
         let entry_size = self.entry_size();
-        let zone_size = self.superblock.zone_size();
+        let zone_size = self.super_block.zone_size();
         let Some(zone) = self.alloc_zone(&dev)? else {
             let _ = self.free_inode(ino, &dev);
             return Ok(None);
@@ -477,15 +477,15 @@ impl<T> MinixFs<T> {
         Self::write_dir_slot(&mut block, entry_size, entry_size, dir_ino, "..");
         self.write_zone(zone, &block, &dev)?;
 
-        // 新目录 inode：zone[0] = 数据块，size = 两个目录项，nlinks = 2（`.` 与 `..`）。
+        // 新目录 inode：zone[0] = 数据块，size = 两个目录项，link_count = 2（`.` 与 `..`）。
         let mut inode = self.read_inode(ino, &dev)?;
-        inode.nlinks = 2;
-        inode.zone[0] = zone;
+        inode.link_count = 2;
+        inode.zones[0] = zone;
         inode.size = (2 * entry_size) as u32;
         self.write_inode(ino, &inode, &dev)?;
 
         // 父目录追加目录项；失败时回滚数据块与 inode。
-        if let Err(err) = self.add_dir_entry_at(dir_ino, name, ino, &dev) {
+        if let Err(err) = self.add_dir_entry_locked(dir_ino, name, ino, &dev) {
             let _ = self.free_zone(zone, &dev);
             let _ = self.free_inode(ino, &dev);
             return Err(err);
@@ -493,7 +493,7 @@ impl<T> MinixFs<T> {
 
         // 父目录链接数 +1（新子目录的 `..` 引用）。
         let mut parent = self.read_inode(dir_ino, &dev)?;
-        parent.nlinks = parent.nlinks.saturating_add(1);
+        parent.link_count = parent.link_count.saturating_add(1);
         self.write_inode(dir_ino, &parent, &dev)?;
         Ok(Some(ino))
     }
@@ -506,22 +506,22 @@ impl<T> MinixFs<T> {
     where
         T: BlockDevice,
     {
-        if !self.valid_name(name) {
+        if !self.is_valid_name(name) {
             return Ok(false);
         }
 
-        let mut dev = self.lock();
+        let mut dev = self.write_lock();
         let Some(ino) = self.find_dir_entry_ino(dir_ino, name, &dev)? else {
             return Ok(false);
         };
         let inode = self.read_inode(ino, &dev)?;
-        if inode.mode.file_type() != FileType::DIR {
+        if inode.mode.file_type() != FileType::DIRECTORY {
             return Ok(false);
         }
 
         // 只能删除空目录：除 `.` 与 `..` 外不得有其他目录项。
         let entry_size = self.entry_size();
-        let zone_size = self.superblock.zone_size();
+        let zone_size = self.super_block.zone_size();
         for zone in self.data_zones(&inode, &dev)? {
             let mut block = vec![0u8; zone_size];
             self.read_zone_into(&dev, zone, &mut block)?;
@@ -543,11 +543,11 @@ impl<T> MinixFs<T> {
 
         // 父目录链接数 -1（该子目录的 `..` 引用消失）。
         let mut parent = self.read_inode(dir_ino, &dev)?;
-        parent.nlinks = parent.nlinks.saturating_sub(1);
+        parent.link_count = parent.link_count.saturating_sub(1);
         self.write_inode(dir_ino, &parent, &dev)?;
 
         // 释放子目录的数据块与 inode。
-        self.free_inode_blocks_at(ino, &dev)?;
+        self.free_inode_blocks_locked(ino, &dev)?;
         Ok(true)
     }
 
@@ -561,11 +561,11 @@ impl<T> MinixFs<T> {
         // 先短暂持锁判断目标类型，再调用不持锁的 `remove_dir` / `unlink`，
         // 避免在已持锁状态下再次进入会持锁的公共方法（自旋锁不可重入）。
         let is_dir = {
-            let mut dev = self.lock();
+            let mut dev = self.write_lock();
             let Some(ino) = self.find_dir_entry_ino(dir_ino, name, &dev)? else {
                 return Ok(false);
             };
-            self.read_inode(ino, &dev)?.mode.file_type() == FileType::DIR
+            self.read_inode(ino, &dev)?.mode.file_type() == FileType::DIRECTORY
         };
 
         if is_dir {
