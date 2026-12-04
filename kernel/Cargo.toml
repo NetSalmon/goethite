@@ -1,0 +1,36 @@
+[package]
+name = "goethite"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+readme = "../README.md"
+
+[[bin]]
+name = "goethite"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+fdt.workspace = true
+
+[target.'cfg(target_arch = "riscv64")'.dependencies]
+argon2.workspace = true
+goethite-abi.workspace = true
+goethite-config.workspace = true
+goethite-console.workspace = true
+goethite-dashmap.workspace = true
+goethite-elf.workspace = true
+goethite-fs.workspace = true
+goethite-id-alloc.workspace = true
+goethite-intrusive-list.workspace = true
+goethite-macros.workspace = true
+goethite-minix.workspace = true
+goethite-riscv64.workspace = true
+goethite-riscv64-asm.workspace = true
+goethite-stack.workspace = true
+goethite-sync.workspace = true
+goethite-tmpfs.workspace = true
+paste.workspace = true
+thiserror.workspace = true

@@ -2,8 +2,8 @@
 #![no_main]
 
 use goethite_userland::{
-    IpcFlags, IpcControlCommand, MessageFlags, MessageQueueStat, SyscallOps, Syscalls, alloc::string::String, args,
-    eprintln, exit, println,
+    IpcControlCommand, IpcFlags, MessageFlags, MessageQueueStat, SyscallOps, Syscalls,
+    alloc::string::String, args, eprintln, exit, println,
 };
 
 const DEFAULT_KEY: usize = 0x1234;
@@ -78,7 +78,9 @@ pub fn main() {
         }
     };
 
-    if let Err(err) = Syscalls::message_queue_send(msqid, msgtyp, text.as_bytes(), MessageFlags::new()) {
+    if let Err(err) =
+        Syscalls::message_queue_send(msqid, msgtyp, text.as_bytes(), MessageFlags::new())
+    {
         eprintln!(
             "msgsend: msgsnd(msqid={}, type={}) failed: {:?}",
             msqid, msgtyp, err

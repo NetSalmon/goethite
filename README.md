@@ -11,16 +11,16 @@ virtio 驱动、ELF 加载、进程调度（fork / execve）等，当前覆盖�
 内核本体是一个 Cargo workspace，主体是 `src/`，并拆分为多个职责单一的外围 crate（`crates/`），
 保证**高内聚、低耦合**——底层硬件 / 同步原语 / 数据结构被尽可能独立出来，便于单独验证与复用。
 
-### 顶层：`src/`（内核本体，bin crate `goethite`）
+### 顶层：`kernel/`（内核本体，bin crate `goethite`，源码在 `kernel/src/`）
 
 | 模块      | 职责                                                                        |
 |-----------|-----------------------------------------------------------------------------|
 | `main.rs` | 内核入口 `__kernel_entry` / `main`，全局错误类型 `KernelError`，panic 处理  |
-| `boot.rs` | 启动阶段：低地址建立 Sv39 页表、恒等映射并跳转到高地址内核                  |
-| `arch.rs` | 架构相关辅助（占位，具体见 `goethite-riscv64`）                             |
-| `mm/`     | 内存管理：页表、伙伴系统、SLUB 堆分配器、地址空间、物理块 (`Region`)        |
+| `arch/riscv64/` | 启动页表（`boot`）、内核栈切换（`switch`）、陷阱入口（`trap_entry`）   |
+| `panic.rs` | panic 处理                                                               |
+| `mm/`     | 内存管理：页表、伙伴系统、SLUB 堆分配器、地址空间、物理块 (`Region`)、VMA / `MemorySet` (`vma`) |
 | `device/` | 设备子系统：设备树解析 (`desc`)、驱动注册表 (`driver`)、设备抽象 (`Device`) |
-| `proc/`   | 进程 / 线程：id 分配、上下文、虚拟内存区域 (`vma`)、ELF 加载 (`exec`)       |
+| `proc/`   | 进程 / 线程：id 分配、上下文、ELF 加载 (`exec`)       |
 
 ### 外围 crate：`crates/`
 
@@ -49,13 +49,13 @@ virtio 驱动、ELF 加载、进程调度（fork / execve）等，当前覆盖�
 
 ```text
 .
-├── Cargo.toml            # workspace 根：bin crate + 成员声明
-├── src/                  # 内核本体
-│   ├── main.rs
-│   ├── boot.rs
-│   ├── arch.rs
-│   ├── device/  mm/  proc/
-│   └── link-scripts/linker.ld   # 链接脚本（低地址 + 高地址段映射）
+├── Cargo.toml            # 虚拟 workspace：[workspace.package] / [workspace.dependencies]
+├── kernel/               # 内核本体（bin crate goethite）
+│   ├── build.rs
+│   └── src/
+│       ├── main.rs  panic.rs  error.rs
+│       ├── arch/riscv64/  device/  mm/  proc/  fs/  ipc/
+│       └── link-scripts/linker.ld   # 链接脚本（低地址 + 高地址段映射）
 ├── crates/               # 外围 crate（见上表）
 └── workspace/            # 调试用资源（如 QEMU 设备树 qemu.dtb / qemu.dts）
 ```
@@ -63,7 +63,7 @@ virtio 驱动、ELF 加载、进程调度（fork / execve）等，当前覆盖�
 ## 构建
 
 目标为 `riscv64gc-unknown-none-elf`（见 `.cargo/config.toml`）。链接脚本按包注入：
-内核由根 `build.rs` 指定 `src/link-scripts/linker.ld`（`ENTRY(_boot)`），
+内核由 `kernel/build.rs` 指定 `kernel/src/link-scripts/linker.ld`（`ENTRY(_boot)`），
 用户态由 `userland/build.rs` 指定
 `userland/src/link-scripts/userland.ld`（`ENTRY(_start)`），
 避免全局 rustflags 把内核脚本误用于用户程序：

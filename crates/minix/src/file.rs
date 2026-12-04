@@ -10,7 +10,7 @@ use goethite_fs::{
     vfs::file_ops::Whence,
 };
 
-use super::{FileType, MinixFs, FileMode, types::DiskInode};
+use super::{FileMode, FileType, MinixFs, types::DiskInode};
 
 /// 打开的文件：保存 inode 信息、数据块号与所属文件系统的引用。
 ///

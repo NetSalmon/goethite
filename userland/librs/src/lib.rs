@@ -19,8 +19,10 @@ pub mod sync;
 use core::sync::atomic::{AtomicPtr, Ordering};
 
 pub use goethite_abi::{
-    Fd, ForkFlags, IPC_PRIVATE, IpcFlags, IpcControlCommand, IpcPermissions, MessageFlags, MessageQueueStat, PosixErrno,
-    REBOOT_MAGIC1, REBOOT_MAGIC2, RebootCommand, SyscallResult, SyscallOps,
+    Fd, ForkFlags, IPC_PRIVATE, IpcControlCommand, IpcFlags, IpcPermissions, MMAP_NO_FD,
+    MemoryMapFlags, MemoryProtection, MemorySyncFlags, MessageFlags, MessageQueueStat, PosixErrno,
+    REBOOT_MAGIC1, REBOOT_MAGIC2, RebootCommand, SharedMemoryAttachFlags, SharedMemoryStat,
+    SyscallOps, SyscallResult, WaitOptions, WaitStatus, WaitTarget,
 };
 pub use goethite_stack::{
     AT_BASE, AT_BASE_PLATFORM, AT_CLKTCK, AT_EGID, AT_ENTRY, AT_EUID, AT_EXECFD, AT_EXECFN,

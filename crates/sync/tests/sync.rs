@@ -108,6 +108,30 @@ fn rwlock_readers_and_writer() {
 }
 
 #[test]
+fn rwlock_try_lock_get_mut_and_into_inner() {
+    let mut lock = RwLock::new(10u32);
+    *lock.get_mut() = 20;
+    assert_eq!(*lock.read(), 20);
+
+    {
+        let r1 = lock.try_read().expect("try_read should succeed");
+        let r2 = lock.try_read().expect("second try_read should succeed");
+        assert!(lock.try_write().is_none());
+        assert_eq!(*r1, 20);
+        assert_eq!(*r2, 20);
+    }
+
+    {
+        let mut w = lock.try_write().expect("try_write should succeed");
+        assert!(lock.try_read().is_none());
+        assert!(lock.try_write().is_none());
+        *w = 30;
+    }
+
+    assert_eq!(lock.into_inner(), 30);
+}
+
+#[test]
 fn per_cpu_uses_current_hart() {
     // 宿主机构建 `tp` 固定为 0，因此只会访问第 0 个槽位。
     let per_cpu = PerCpu::<u32, 1>::new([7]);

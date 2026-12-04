@@ -86,7 +86,7 @@ impl EnvStore {
 
 static GLOBAL_ENV: UserSpinLock<Option<EnvStore>> = UserSpinLock::new(None);
 
-fn ensure_loaded<'a>(slot: &'a mut Option<EnvStore>) -> &'a mut EnvStore {
+fn ensure_loaded(slot: &mut Option<EnvStore>) -> &mut EnvStore {
     slot.get_or_insert_with(|| match crate::stack() {
         Some(view) => EnvStore::from_stack(&view),
         None => EnvStore::new(),

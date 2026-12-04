@@ -76,6 +76,15 @@ pub const USER_STACK_TOP: usize = 0x1_0000_0000;
 /// 用户栈最低地址（`USER_STACK_TOP - USER_STACK_SIZE`）。
 pub const USER_STACK_LOWER_BOUND: usize = USER_STACK_TOP - USER_STACK_SIZE;
 
+/// 用户态虚拟地址空间上界（Sv39 低半区 256 GiB）。
+pub const USER_ADDR_MAX: usize = 0x0000_0040_0000_0000;
+
+/// 用户态 `mmap` / `shmat` 自动分配区间的起始地址（8 GiB）。
+pub const USER_MMAP_START: usize = 0x0000_0002_0000_0000;
+
+/// 用户态 `mmap` / `shmat` 自动分配区间的结束地址（252 GiB）。
+pub const USER_MMAP_END: usize = 0x0000_003f_0000_0000;
+
 /// 单级页表的页表项数量（RISC-V Sv39 每级固定 512 项）。
 pub const PTE_COUNT: usize = 512;
 

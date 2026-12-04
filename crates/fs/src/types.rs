@@ -66,23 +66,23 @@ pub struct AccessRequest {
 }
 
 impl AccessRequest {
-    pub const READ: Self = Self {
-        read: true,
-        write: false,
-        execute: false,
-    };
-    pub const WRITE: Self = Self {
-        read: false,
-        write: true,
-        execute: false,
-    };
     pub const EXECUTE: Self = Self {
         read: false,
         write: false,
         execute: true,
     };
+    pub const READ: Self = Self {
+        read: true,
+        write: false,
+        execute: false,
+    };
     pub const READ_WRITE: Self = Self {
         read: true,
+        write: true,
+        execute: false,
+    };
+    pub const WRITE: Self = Self {
+        read: false,
         write: true,
         execute: false,
     };

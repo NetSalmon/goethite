@@ -104,24 +104,24 @@ impl PhysicalAddr {
     /// 把物理地址当作类型 `T` 的常量指针。
     ///
     /// 不检查地址有效性，由调用者保证该地址当前可访问。
-    pub fn as_ptr<T>(&self) -> *const T {
+    pub const fn as_ptr<T>(self) -> *const T {
         self.0 as *const T
     }
 
     /// 把物理地址当作类型 `T` 的可变指针。
     ///
     /// 安全性同 [`as_ptr`](Self::as_ptr) 由调用者保证。
-    pub fn as_mut_ptr<T>(&self) -> *mut T {
+    pub const fn as_mut_ptr<T>(self) -> *mut T {
         self.0 as *mut T
     }
 
     /// 转换为虚拟地址（加上内核偏移 `KERNEL_OFFSET`）。
-    pub fn to_virtual_addr(&self) -> VirtualAddr {
-        self.clone().into()
+    pub fn to_virtual_addr(self) -> VirtualAddr {
+        self.into()
     }
 
     /// 返回新的物理地址：在原地址上加上 `count` 个 `T` 元素的大小。
-    pub fn add<T>(&self, count: usize) -> Self {
+    pub const fn add<T>(self, count: usize) -> Self {
         Self(self.0 + (count * size_of::<T>()))
     }
 }
@@ -130,24 +130,24 @@ impl VirtualAddr {
     /// 把虚拟地址当作类型 `T` 的常量指针。
     ///
     /// 不检查地址有效性，由调用者保证该地址当前可访问。
-    pub fn as_ptr<T>(&self) -> *const T {
+    pub const fn as_ptr<T>(self) -> *const T {
         self.0 as *const T
     }
 
     /// 把虚拟地址当作类型 `T` 的可变指针。
     ///
     /// 安全性同 [`as_ptr`](Self::as_ptr) 由调用者保证。
-    pub fn as_mut_ptr<T>(&self) -> *mut T {
+    pub const fn as_mut_ptr<T>(self) -> *mut T {
         self.0 as *mut T
     }
 
     /// 转换为物理地址（减去内核偏移 `KERNEL_OFFSET`）。
-    pub fn to_physical_addr(&self) -> PhysicalAddr {
-        self.clone().into()
+    pub fn to_physical_addr(self) -> PhysicalAddr {
+        self.into()
     }
 
     /// 返回新的虚拟地址：在原地址上加上 `count` 个 `T` 元素的大小。
-    pub fn add<T>(&self, count: usize) -> Self {
+    pub const fn add<T>(self, count: usize) -> Self {
         Self(self.0 + (count * size_of::<T>()))
     }
 }

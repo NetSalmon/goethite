@@ -1,8 +1,9 @@
 [package]
 name = "goethite-test-kernel"
-version = "0.1.0"
-edition = "2024"
-license = "GPL-3.0-or-later"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
 
 [[bin]]
 name = "goethite-test-kernel"
@@ -12,7 +13,7 @@ bench = false
 doctest = false
 
 [dependencies]
-goethite-test = { path = "../test" }
-goethite-console = { path = "../console", features = ["qemu-tests"] }
-goethite-riscv64 = { path = "../riscv64", features = ["qemu-tests"] }
-goethite-sync = { path = "../sync", features = ["qemu-tests"] }
+goethite-test.workspace = true
+goethite-console = { workspace = true, features = ["qemu-tests"] }
+goethite-riscv64 = { workspace = true, features = ["qemu-tests"] }
+goethite-sync = { workspace = true, features = ["qemu-tests"] }

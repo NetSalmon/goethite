@@ -15,7 +15,7 @@ use goethite_fs::{
 use super::{
     File, FileType, MinixFs,
     dir::{DirEntries, DirEntry, EntryFormat},
-    types::{RawDirEntry, DiskInode, MinixFsMagic},
+    types::{DiskInode, MinixFsMagic, RawDirEntry},
 };
 
 impl<T> MinixFs<T> {

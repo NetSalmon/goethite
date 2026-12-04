@@ -10,8 +10,8 @@ use goethite_fs::{
 };
 
 use super::{
-    DiskInode, File, FileType, MinixFs, FileMode,
-    types::{RawDirEntry, MinixFsMagic},
+    DiskInode, File, FileMode, FileType, MinixFs,
+    types::{MinixFsMagic, RawDirEntry},
 };
 
 impl<T> MinixFs<T> {
@@ -383,7 +383,13 @@ impl<T> MinixFs<T> {
     ///
     /// 逐块查找空闲槽位（`ino == 0`），不够时分配并追加新数据块；目录
     /// 的 inode 与间接块表同步写回。需要调用方已持锁。
-    fn add_dir_entry_locked(&self, dir_ino: u16, name: &str, new_ino: u16, device: &T) -> IoResult<()>
+    fn add_dir_entry_locked(
+        &self,
+        dir_ino: u16,
+        name: &str,
+        new_ino: u16,
+        device: &T,
+    ) -> IoResult<()>
     where
         T: BlockDevice,
     {

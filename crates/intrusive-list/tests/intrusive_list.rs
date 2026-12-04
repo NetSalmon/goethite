@@ -30,9 +30,11 @@ fn push_pop_is_lifo() {
     assert!(list.is_empty());
     assert_eq!(list.pop(), None);
 
-    list.push(nodes[0]);
-    list.push(nodes[1]);
-    list.push(nodes[2]);
+    unsafe {
+        list.push(nodes[0]);
+        list.push(nodes[1]);
+        list.push(nodes[2]);
+    }
     assert!(!list.is_empty());
 
     assert_eq!(list.pop(), Some(nodes[2]));
@@ -48,7 +50,7 @@ fn iter_walks_front_to_back() {
     let mut list = IntrusiveList::new();
 
     for &node in &nodes {
-        list.push(node);
+        unsafe { list.push(node) };
     }
 
     let seen: Vec<_> = list.iter().collect();
@@ -67,7 +69,7 @@ fn remove_head_middle_and_missing() {
     let mut list = IntrusiveList::new();
 
     for &node in &nodes {
-        list.push(node);
+        unsafe { list.push(node) };
     }
 
     assert!(list.remove(nodes[3] as usize));
@@ -94,7 +96,7 @@ fn empty_list_debug_and_equality() {
 
     let mut pool = NodePool::new(1);
     let node = pool.node(0);
-    list.push(node);
+    unsafe { list.push(node) };
     assert_ne!(list, IntrusiveList::new());
     assert_eq!(format!("{list:?}"), format!("[ {:#x} ]", node as usize));
 

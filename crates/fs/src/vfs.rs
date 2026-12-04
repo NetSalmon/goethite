@@ -607,9 +607,7 @@ impl Vfs {
     }
 
     /// 创建一个空的 VFS，并注入外部匿名设备号分配器（例如内核的 `DeviceManager`）。
-    pub const fn with_anon_device_allocator(
-        allocator: &'static dyn AnonDeviceAllocator,
-    ) -> Self {
+    pub const fn with_anon_device_allocator(allocator: &'static dyn AnonDeviceAllocator) -> Self {
         Self {
             mounts: RwLock::new(BTreeMap::new()),
             fs_types: RwLock::new(BTreeMap::new()),

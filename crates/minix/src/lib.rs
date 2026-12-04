@@ -35,14 +35,14 @@ use goethite_fs::{
     device::{BlockDevice, IoResult},
     error::{FsError, FsResult},
     path::{Path, PathBuf},
-    types::{FileType, FileMode},
+    types::{FileMode, FileType},
     vfs::{
         DirEntry as VfsDirEntry, File as VfsFile, FileSystem, OpenFlags, Stat,
         file_ops::{FileOps, Whence},
     },
 };
 use goethite_sync::rwlock::{RwLock, RwLockReadGuard, RwLockWriteGuard};
-pub use types::{RawDirEntry, DiskInode, DiskSuperBlock, MinixFsMagic};
+pub use types::{DiskInode, DiskSuperBlock, MinixFsMagic, RawDirEntry};
 
 /// MINIX V1 文件系统：超级块元数据 + 底层块设备的共享句柄。
 ///

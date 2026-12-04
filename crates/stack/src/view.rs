@@ -82,18 +82,18 @@ impl<'a> StackRef<'a> {
         let argv_bytes = &bytes[argv_offset..pool_offset];
         let pool = &bytes[pool_offset..total_size];
 
-        if strtable_bytes.len() % STRING_REF_SIZE != 0 {
+        if !strtable_bytes.len().is_multiple_of(STRING_REF_SIZE) {
             return Err(Error::Misaligned {
                 region: "string_table",
             });
         }
-        if envp_bytes.len() % PAIR_SIZE != 0 {
+        if !envp_bytes.len().is_multiple_of(PAIR_SIZE) {
             return Err(Error::Misaligned { region: "envp" });
         }
-        if auxv_bytes.len() % AUX_ENTRY_SIZE != 0 {
+        if !auxv_bytes.len().is_multiple_of(AUX_ENTRY_SIZE) {
             return Err(Error::Misaligned { region: "auxv" });
         }
-        if argv_bytes.len() % STRING_ID_SIZE != 0 {
+        if !argv_bytes.len().is_multiple_of(STRING_ID_SIZE) {
             return Err(Error::Misaligned { region: "argv" });
         }
 
@@ -291,7 +291,7 @@ impl<'a> StackRef<'a> {
 /// 判断 `base + off` 是否按 `align` 对齐。
 #[inline]
 fn is_aligned(base: *const u8, off: usize, align: usize) -> bool {
-    (base as usize + off) % align == 0
+    (base as usize + off).is_multiple_of(align)
 }
 
 /// 按表 + 池解析 `id` 为 `&str`（假定合法 UTF-8，越界或非法时 panic）。

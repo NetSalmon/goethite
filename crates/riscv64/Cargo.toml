@@ -1,8 +1,9 @@
 [package]
 name = "goethite-riscv64"
-version = "0.1.0"
-edition = "2024"
-license = "GPL-3.0-or-later"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
 
 [lib]
 test = false
@@ -13,7 +14,7 @@ doctest = false
 qemu-tests = ["dep:goethite-test"]
 
 [dependencies]
-goethite-macros = { path = "../macros" }
-goethite-config = { path = "../config" }
-goethite-test = { path = "../test", optional = true }
-paste = "1.0.15"
+goethite-config.workspace = true
+goethite-macros.workspace = true
+goethite-test = { workspace = true, optional = true }
+paste.workspace = true

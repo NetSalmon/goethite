@@ -1,46 +1,53 @@
-[package]
-name = "goethite"
-version = "0.1.0"
-edition = "2024"
-license = "GPL-3.0-or-later"
-authors = ["netsalmon"]
-readme = "README.md"
-
-[dependencies]
-fdt = "0.2.0-alpha2"
-
-[target.'cfg(target_arch = "riscv64")'.dependencies]
-goethite-macros = { path = "crates/macros" }
-goethite-riscv64 = { path = "crates/riscv64" }
-goethite-riscv64-asm = { path = "crates/riscv64-asm" }
-goethite-sync = { path = "crates/sync" }
-goethite-config = { path = "crates/config" }
-goethite-id-alloc = { path = "crates/id-alloc" }
-goethite-intrusive-list = { path = "crates/intrusive-list" }
-goethite-console = { path = "crates/console" }
-goethite-abi = { path = "crates/abi" }
-goethite-fs = { path = "crates/fs" }
-goethite-minix = { path = "crates/minix" }
-goethite-tmpfs = { path = "crates/tmpfs" }
-goethite-elf = { path = "crates/elf" }
-goethite-stack = { path = "crates/stack" }
-paste = "1.0.15"
-thiserror = { version = "2.0.20", default-features = false }
-argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "password-hash", "zeroize"] }
-
-[[bin]]
-name = "goethite"
-path = "src/main.rs"
-test = false
-bench = false
-
 [workspace]
+resolver = "3"
 members = [
+    "kernel",
     "crates/*",
     "userland",
     "userland/librs",
     "userland/libc",
 ]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+authors = ["netsalmon"]
+
+[workspace.dependencies]
+# Internal crates
+goethite-abi = { path = "crates/abi" }
+goethite-async-runtime = { path = "crates/async-runtime" }
+goethite-bitmap = { path = "crates/bitmap" }
+goethite-config = { path = "crates/config" }
+goethite-console = { path = "crates/console" }
+goethite-dashmap = { path = "crates/dashmap" }
+goethite-elf = { path = "crates/elf" }
+goethite-fs = { path = "crates/fs" }
+goethite-id-alloc = { path = "crates/id-alloc" }
+goethite-intrusive-list = { path = "crates/intrusive-list" }
+goethite-libc = { path = "userland/libc" }
+goethite-librs = { path = "userland/librs" }
+goethite-macros = { path = "crates/macros" }
+goethite-macros-impl = { path = "crates/macros-impl" }
+goethite-minix = { path = "crates/minix" }
+goethite-riscv64 = { path = "crates/riscv64" }
+goethite-riscv64-asm = { path = "crates/riscv64-asm" }
+goethite-stack = { path = "crates/stack" }
+goethite-sync = { path = "crates/sync" }
+goethite-syscall = { path = "crates/syscall" }
+goethite-test = { path = "crates/test" }
+goethite-tmpfs = { path = "crates/tmpfs" }
+
+# External dependencies
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "password-hash", "zeroize"] }
+fdt = "0.2.0-alpha2"
+linked_list_allocator = { version = "0.10.6", default-features = false }
+paste = "1.0.15"
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "3", features = ["full"] }
+thiserror = { version = "2.0.20", default-features = false }
 
 [profile.dev]
 opt-level = 3

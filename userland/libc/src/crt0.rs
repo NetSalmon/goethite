@@ -45,31 +45,31 @@ extern "C" fn __goethite_libc_start(image: *const u8) -> ! {
     let mut argc: c_int = 0;
     let mut argv: *mut *mut c_char = ptr::null_mut();
 
-    if !image.is_null() {
-        if let Ok(stack) = StackRef::parse(unsafe { image_bytes(image) }) {
-            // 1. 初始化 POSIX `environ`
-            unsafe { env::init_from_stack(&stack) };
+    if !image.is_null()
+        && let Ok(stack) = StackRef::parse(unsafe { image_bytes(image) })
+    {
+        // 1. 初始化 POSIX `environ`
+        unsafe { env::init_from_stack(&stack) };
 
-            // 2. 在堆上构造 NUL 结尾的 C 风格 `argv`
-            let count = stack.arg_count();
-            let arr = unsafe { malloc((count + 1) * size_of::<*mut c_char>()) as *mut *mut c_char };
-            if !arr.is_null() {
-                for (i, arg) in stack.argv().enumerate() {
-                    let bytes = arg.as_bytes();
-                    let buf = unsafe { malloc(bytes.len() + 1) as *mut u8 };
-                    if buf.is_null() {
-                        break;
-                    }
-                    unsafe {
-                        ptr::copy_nonoverlapping(bytes.as_ptr(), buf, bytes.len());
-                        *buf.add(bytes.len()) = 0;
-                        *arr.add(i) = buf as *mut c_char;
-                    }
-                    argc = (i + 1) as c_int;
+        // 2. 在堆上构造 NUL 结尾的 C 风格 `argv`
+        let count = stack.arg_count();
+        let arr = unsafe { malloc((count + 1) * size_of::<*mut c_char>()) as *mut *mut c_char };
+        if !arr.is_null() {
+            for (i, arg) in stack.argv().enumerate() {
+                let bytes = arg.as_bytes();
+                let buf = unsafe { malloc(bytes.len() + 1) as *mut u8 };
+                if buf.is_null() {
+                    break;
                 }
-                unsafe { *arr.add(argc as usize) = ptr::null_mut() };
-                argv = arr;
+                unsafe {
+                    ptr::copy_nonoverlapping(bytes.as_ptr(), buf, bytes.len());
+                    *buf.add(bytes.len()) = 0;
+                    *arr.add(i) = buf as *mut c_char;
+                }
+                argc = (i + 1) as c_int;
             }
+            unsafe { *arr.add(argc as usize) = ptr::null_mut() };
+            argv = arr;
         }
     }
 

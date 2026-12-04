@@ -12,6 +12,9 @@
 //! - `errno`：`errno`、`__errno_location`。
 
 #![cfg_attr(target_arch = "riscv64", no_std)]
+// 导出的均为标准 POSIX C FFI 接口（遵循 C 调用约定），且 `c_char` 在 riscv64 为 `u8`、
+// 在 x86_64 宿主机测试环境为 `i8`，因此保留显式 `as u8` / `as *const u8` 转换以保证跨架构编译。
+#![allow(clippy::missing_safety_doc, clippy::unnecessary_cast)]
 
 pub mod alloc;
 pub mod crt0;

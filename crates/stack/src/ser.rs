@@ -51,7 +51,7 @@ fn canonical_str<'a>(input: &Input<'a>, j: usize) -> &'a str {
     let envn = input.env.len();
     if j < envn * 2 {
         let pair = input.env[j / 2];
-        if j % 2 == 0 { pair.0 } else { pair.1 }
+        if j.is_multiple_of(2) { pair.0 } else { pair.1 }
     } else {
         input.argv[j - envn * 2]
     }

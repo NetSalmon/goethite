@@ -25,7 +25,7 @@
 use core::mem::size_of;
 
 /// goethite-stack 映像的魔数：`b"kosSTACK"`。
-pub const GOETHITE_STACK_MAGIC: [u8; 8] = [b'k', b'o', b's', b'S', b'T', b'A', b'C', b'K'];
+pub const GOETHITE_STACK_MAGIC: [u8; 8] = *b"goestack";
 
 /// 单个 [`StringRef`] 的字节大小（两个 `u32`）。
 pub const STRING_REF_SIZE: usize = 8;

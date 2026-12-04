@@ -94,6 +94,69 @@ impl<T> RwLock<T> {
             core::hint::spin_loop();
         }
     }
+
+    /// 尝试非阻塞地获取读锁。
+    ///
+    /// 若当前已有写者持锁、有写者排队等待或读者计数溢出，则立即返回 `None`
+    /// 并恢复中断状态。
+    pub fn try_read(&self) -> Option<RwLockReadGuard<'_, T>> {
+        let sie = disable_interrupts();
+
+        loop {
+            if self.waiting_writers.load(Ordering::Acquire) != 0 {
+                restore_interrupts(sie);
+                return None;
+            }
+
+            let state = self.state.load(Ordering::Acquire);
+            if state & WRITER != 0 {
+                restore_interrupts(sie);
+                return None;
+            }
+
+            let Some(next) = state.checked_add(READER) else {
+                restore_interrupts(sie);
+                return None;
+            };
+
+            if self
+                .state
+                .compare_exchange_weak(state, next, Ordering::Acquire, Ordering::Relaxed)
+                .is_ok()
+            {
+                return Some(RwLockReadGuard { lock: self, sie });
+            }
+            core::hint::spin_loop();
+        }
+    }
+
+    /// 尝试非阻塞地获取写锁。
+    ///
+    /// 若当前已有任何读者或写者持锁，则立即返回 `None` 并恢复中断状态。
+    pub fn try_write(&self) -> Option<RwLockWriteGuard<'_, T>> {
+        let sie = disable_interrupts();
+
+        if self
+            .state
+            .compare_exchange(0, WRITER, Ordering::Acquire, Ordering::Relaxed)
+            .is_ok()
+        {
+            Some(RwLockWriteGuard { lock: self, sie })
+        } else {
+            restore_interrupts(sie);
+            None
+        }
+    }
+
+    /// 在独占借用下直接获取内部数据的可变引用，无需加锁。
+    pub fn get_mut(&mut self) -> &mut T {
+        self.value.get_mut()
+    }
+
+    /// 消费读写锁并返回内部数据。
+    pub fn into_inner(self) -> T {
+        self.value.into_inner()
+    }
 }
 
 /// [`RwLock::read`] 返回的读守卫。

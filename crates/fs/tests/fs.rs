@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use goethite_fs::{
     BlockDevice, FsError, IoError, IoResult, MountFlags, MountInfo, SECTOR_SIZE, Whence,
     path::{Component, Path, PathBuf},
-    types::{FileType, FileMode},
+    types::{FileMode, FileType},
     vfs::{AccessMode, File, FileSystem, OpenFlags, Stat, Vfs, file_ops::FileOps},
 };
 
@@ -139,7 +139,10 @@ fn open_flags() {
     assert!(OpenFlags::read_write().can_read());
     assert!(OpenFlags::read_write().can_write());
 
-    assert_eq!(OpenFlags::read_write().access_mode(), AccessMode::READ_WRITE);
+    assert_eq!(
+        OpenFlags::read_write().access_mode(),
+        AccessMode::READ_WRITE
+    );
     let flags = OpenFlags::builder()
         .set_create(true)
         .set_truncate(true)
@@ -339,7 +342,11 @@ fn vfs_mount_and_resolve() {
     assert_eq!(stat.mode.file_type(), FileType::DIRECTORY);
 
     let file = vfs
-        .open(&Path::new("/hello"), OpenFlags::read_only(), FileMode::from(0))
+        .open(
+            &Path::new("/hello"),
+            OpenFlags::read_only(),
+            FileMode::from(0),
+        )
         .unwrap();
     assert_eq!(file.stat().unwrap().inode_id, 42);
     assert_eq!(file.mount().unwrap().path(), "/");
@@ -426,8 +433,14 @@ fn vfs_file_operations_use_shared_offset() {
     assert_eq!(file.seek(0, Whence::START).unwrap(), 0);
     assert_eq!(file.seek(2, Whence::END).unwrap(), 20);
     assert_eq!(file.seek(-4, Whence::CURRENT).unwrap(), 16);
-    assert_eq!(file.seek(-100, Whence::START), Err(FsError::InvalidArgument));
-    assert_eq!(file.seek(0, Whence::from(99i32)), Err(FsError::InvalidArgument));
+    assert_eq!(
+        file.seek(-100, Whence::START),
+        Err(FsError::InvalidArgument)
+    );
+    assert_eq!(
+        file.seek(0, Whence::from(99i32)),
+        Err(FsError::InvalidArgument)
+    );
 
     // 克隆的文件句柄共享同一偏移。
     let clone = file.clone();
@@ -471,36 +484,51 @@ fn vfs_mount_assigns_unique_dev() {
     struct DeviceBackedFs(u64);
 
     impl FileSystem for DeviceBackedFs {
-        fn open(&self, path: &Path, flags: OpenFlags, mode: FileMode) -> goethite_fs::FsResult<File> {
+        fn open(
+            &self,
+            path: &Path,
+            flags: OpenFlags,
+            mode: FileMode,
+        ) -> goethite_fs::FsResult<File> {
             FakeFs.open(path, flags, mode)
         }
+
         fn stat(&self, path: &Path) -> goethite_fs::FsResult<Stat> {
             FakeFs.stat(path)
         }
+
         fn create_dir(&self, path: &Path, mode: FileMode) -> goethite_fs::FsResult<()> {
             FakeFs.create_dir(path, mode)
         }
+
         fn unlink(&self, path: &Path) -> goethite_fs::FsResult<()> {
             FakeFs.unlink(path)
         }
+
         fn remove_dir(&self, path: &Path) -> goethite_fs::FsResult<()> {
             FakeFs.remove_dir(path)
         }
+
         fn rename(&self, old: &Path, new: &Path) -> goethite_fs::FsResult<()> {
             FakeFs.rename(old, new)
         }
+
         fn link(&self, old: &Path, new: &Path) -> goethite_fs::FsResult<()> {
             FakeFs.link(old, new)
         }
+
         fn symlink(&self, target: &str, link_path: &Path) -> goethite_fs::FsResult<()> {
             FakeFs.symlink(target, link_path)
         }
+
         fn read_link(&self, path: &Path) -> goethite_fs::FsResult<PathBuf> {
             FakeFs.read_link(path)
         }
+
         fn sync(&self) -> goethite_fs::FsResult<()> {
             FakeFs.sync()
         }
+
         fn device_id(&self) -> Option<u64> {
             Some(self.0)
         }
@@ -524,7 +552,11 @@ fn vfs_mount_assigns_unique_dev() {
     assert_eq!(dev_stat.device_id, 2);
 
     let root_file = vfs
-        .open(&Path::from("/a"), OpenFlags::read_only(), FileMode::from(0u16))
+        .open(
+            &Path::from("/a"),
+            OpenFlags::read_only(),
+            FileMode::from(0u16),
+        )
         .unwrap();
     let tmp_file = vfs
         .open(
@@ -546,6 +578,7 @@ fn vfs_mount_assigns_unique_dev() {
 #[test]
 fn vfs_uses_injected_anon_dev_alloc() {
     use core::sync::atomic::{AtomicU64, Ordering};
+
     use goethite_fs::AnonDeviceAllocator;
 
     struct CustomAlloc {

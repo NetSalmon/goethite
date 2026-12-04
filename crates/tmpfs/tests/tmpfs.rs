@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use goethite_fs::{
     FileSystem, FsError, MountFlags, MountInfo, OpenFlags, Path, PathBuf, Vfs, Whence,
-    types::{FileType, FileMode},
+    types::{FileMode, FileType},
     vfs::AccessMode,
 };
 use goethite_tmpfs::TmpFs;
@@ -54,8 +54,12 @@ fn tmpfs_create_write_read_seek_truncate_append() {
 
     // 不存在且未指定 O_CREAT -> NotFound
     assert_eq!(
-        fs.open(&Path::new("/hello"), OpenFlags::read_only(), FileMode::from(0))
-            .unwrap_err(),
+        fs.open(
+            &Path::new("/hello"),
+            OpenFlags::read_only(),
+            FileMode::from(0)
+        )
+        .unwrap_err(),
         FsError::NotFound
     );
 
@@ -108,7 +112,11 @@ fn tmpfs_create_write_read_seek_truncate_append() {
 
     // 只读打开不能写，且 O_DIRECTORY 打开普通文件报错
     let ro = fs
-        .open(&Path::new("/hello"), OpenFlags::read_only(), FileMode::from(0))
+        .open(
+            &Path::new("/hello"),
+            OpenFlags::read_only(),
+            FileMode::from(0),
+        )
         .unwrap();
     assert_eq!(ro.write(b"x"), Err(FsError::PermissionDenied));
     let dir_flags = OpenFlags::builder()
@@ -195,7 +203,10 @@ fn tmpfs_symlinks_and_loop_detection() {
         fs.read_link(&Path::new("/rel_link")).unwrap(),
         PathBuf::from("d/target")
     );
-    assert_eq!(fs.read_link(&Path::new("/d/target")), Err(FsError::InvalidArgument));
+    assert_eq!(
+        fs.read_link(&Path::new("/d/target")),
+        Err(FsError::InvalidArgument)
+    );
 
     let f1 = fs
         .open(
@@ -433,7 +444,11 @@ fn vfs_readonly_mount_and_remount() {
 
     // 只读状态下可读、不可写或修改元数据
     let f = vfs
-        .open(&Path::new("/note"), OpenFlags::read_only(), FileMode::from(0))
+        .open(
+            &Path::new("/note"),
+            OpenFlags::read_only(),
+            FileMode::from(0),
+        )
         .unwrap();
     assert_eq!(read_all(&f), b"immutable");
     drop(f);

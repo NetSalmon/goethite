@@ -275,23 +275,45 @@ pub trait SyscallOps {
         Err(PosixErrno::ENOSYS)
     }
 
-    fn anonymous_map(
-        virtual_addr: usize,
-        physical_addr: usize,
-        size: usize,
-        flags: usize,
+    /// 将匿名内存或打开文件映射到当前进程虚拟地址空间（Linux `mmap`）。
+    ///
+    /// - `addr`：`None` 时由内核自动选择页对齐虚拟地址；`Some(va)` 为提示地址或固定地址（配合
+    ///   [`MemoryMapFlags::fixed`] / [`MemoryMapFlags::fixed_no_replace`]）。
+    /// - `len`：映射字节长度（须大于 0，内核按页向上对齐）。
+    /// - `prot`：页访问权限（[`MemoryProtection`]）。
+    /// - `flags`：映射共享性、匿名性与固定地址标志（[`MemoryMapFlags`]）。
+    /// - `fd`：文件映射时为已打开文件描述符，匿名映射时为 `None`。
+    /// - `offset`：文件内起始偏移（须按页对齐；匿名映射时须为 0）。
+    ///
+    /// 成功返回映射起始虚拟地址，失败返回负错误码。
+    fn memory_map(
+        addr: Option<usize>,
+        len: usize,
+        prot: MemoryProtection,
+        flags: MemoryMapFlags,
+        fd: Option<Fd>,
+        offset: usize,
     ) -> SyscallResult<usize> {
         Err(PosixErrno::ENOSYS)
     }
 
-    fn file_map(
-        virtual_addr: usize,
-        physical_addr: usize,
-        size: usize,
-        flags: usize,
-        file: &str,
-        offset: usize,
-    ) -> SyscallResult<usize> {
+    /// 解除当前进程虚拟地址区间 `[addr, addr + len)` 的内存映射（Linux `munmap`）。
+    ///
+    /// `addr` 须页对齐，`len` 须大于 0；若涉及共享文件映射会先回写脏数据，
+    /// 若涉及共享内存段会同步递减附着计数。
+    fn memory_unmap(addr: usize, len: usize) -> SyscallResult<()> {
+        Err(PosixErrno::ENOSYS)
+    }
+
+    /// 修改当前进程虚拟地址区间 `[addr, addr + len)` 的访问权限（Linux `mprotect`）。
+    ///
+    /// `addr` 须页对齐；区间内存在未映射空洞时返回 `ENOMEM`。
+    fn memory_protect(addr: usize, len: usize, prot: MemoryProtection) -> SyscallResult<()> {
+        Err(PosixErrno::ENOSYS)
+    }
+
+    /// 将当前进程虚拟地址区间 `[addr, addr + len)` 中的共享文件映射回写到底层文件（Linux `msync`）。
+    fn memory_sync(addr: usize, len: usize, flags: MemorySyncFlags) -> SyscallResult<()> {
         Err(PosixErrno::ENOSYS)
     }
 
@@ -305,8 +327,29 @@ pub trait SyscallOps {
         Err(PosixErrno::ENOSYS)
     }
 
-    /// 等待并回收目标任务 `tid`（`0` 表示任意已退出任务）；仍在运行时返回 `EAGAIN`。
+    /// 等待并回收目标任务 `tid`（`0` 表示任意子任务）；子任务仍在运行时阻塞直到其退出。
     fn wait(tid: usize) -> SyscallResult<usize> {
+        Err(PosixErrno::ENOSYS)
+    }
+
+    /// 按 Linux `waitpid(2)` 语义等待子进程退出。
+    ///
+    /// - `target`：指定等待任意子进程、特定子进程、当前进程组或指定进程组；
+    /// - `options`：控制非阻塞（`no_hang` / `WNOHANG`）与仅查看不回收（`no_wait` / `WNOWAIT`）等行为；
+    /// - 返回 `Ok(Some((tid, status)))` 表示已等到目标子进程退出；
+    /// - 返回 `Ok(None)` 表示置位 `no_hang` 且尚无已退出子进程；
+    /// - 无匹配子进程时返回 `ECHILD`。
+    fn wait_pid(
+        target: WaitTarget,
+        options: WaitOptions,
+    ) -> SyscallResult<Option<(usize, WaitStatus)>> {
+        Err(PosixErrno::ENOSYS)
+    }
+
+    /// 使当前任务阻塞休眠至少 `duration`（类似 Linux `nanosleep` / `sleep`）。
+    ///
+    /// 休眠期间任务处于 `Blocking` 状态不占用 CPU；`duration` 为零时主动让出一次调度机会。
+    fn sleep(duration: core::time::Duration) -> SyscallResult<()> {
         Err(PosixErrno::ENOSYS)
     }
 
@@ -455,6 +498,54 @@ pub trait SyscallOps {
     ) -> SyscallResult<()> {
         Err(PosixErrno::ENOSYS)
     }
+
+    /// 获取或创建 System V 共享内存段（Linux `shmget`）。
+    ///
+    /// - `key` 为 [`IPC_PRIVATE`] 时总是创建新的私有共享内存段；
+    /// - `size` 为段字节大小（打开已有段时可为 `0` 表示沿用原大小）；
+    /// - 成功返回共享内存段标识符（`shm_id`），失败返回负错误码。
+    fn shared_memory_get(key: usize, size: usize, flags: IpcFlags) -> SyscallResult<usize> {
+        Err(PosixErrno::ENOSYS)
+    }
+
+    /// 将 System V 共享内存段 `shm_id` 附着到当前进程地址空间（Linux `shmat`）。
+    ///
+    /// - `addr` 为 `None` 时由内核自动选择映射起始地址；
+    /// - `flags` 控制只读（`read_only`）、向下对齐（`round_down`）、覆盖映射（`remap`）
+    ///   与可执行权限（`exec`）；
+    /// - 成功返回映射起始虚拟地址，失败返回负错误码。
+    fn shared_memory_attach(
+        shm_id: usize,
+        addr: Option<usize>,
+        flags: SharedMemoryAttachFlags,
+    ) -> SyscallResult<usize> {
+        Err(PosixErrno::ENOSYS)
+    }
+
+    /// 将起始虚拟地址为 `addr` 的共享内存段从当前进程地址空间分离（Linux `shmdt`）。
+    fn shared_memory_detach(addr: usize) -> SyscallResult<()> {
+        Err(PosixErrno::ENOSYS)
+    }
+
+    /// 对共享内存段 `shm_id` 执行控制操作（Linux `shmctl`）。
+    ///
+    /// - [`IpcControlCommand::STAT`]：将段元数据写入 `buf`；
+    /// - [`IpcControlCommand::SET`]：按 `buf` 更新属主与权限位；
+    /// - [`IpcControlCommand::REMOVE_ID`]：标记删除共享内存段（所有附着分离后回收）。
+    fn shared_memory_ctl(
+        shm_id: usize,
+        command: IpcControlCommand,
+        buf: Option<&mut SharedMemoryStat>,
+    ) -> SyscallResult<()> {
+        Err(PosixErrno::ENOSYS)
+    }
+
+    /// 创建一对匿名管道文件描述符 `(read_fd, write_fd)`（Linux `pipe` / `pipe2`）。
+    ///
+    /// `flags` 支持 `O_NONBLOCK` 等打开标志（为 `0` 时等价于 `pipe(2)`）。
+    fn pipe(flags: u32) -> SyscallResult<(Fd, Fd)> {
+        Err(PosixErrno::ENOSYS)
+    }
 }
 
 /// System V IPC 私有键（对应 Linux `<linux/ipc.h>` 的 `IPC_PRIVATE = 0`）。
@@ -583,9 +674,230 @@ pub struct MessageQueueStat {
     pub last_recv_pid: usize,
 }
 
+// System V 共享内存附着标志位，布局与 Linux `<linux/shm.h>` 一致：
+//
+// ```text
+// 15        14         13       12
+// SHM_EXEC  SHM_REMAP  SHM_RND  SHM_RDONLY
+// 0o100000  0o40000    0o20000  0o10000
+// ```
+bits! {
+    pub type SharedMemoryAttachFlags : u32 {
+        // Linux `SHM_RDONLY`（`0o10000`）：以只读方式附着。
+        read_only: 12,
+        // Linux `SHM_RND`（`0o20000`）：将指定 `addr` 向下对齐到页边界（`SHMLBA`）。
+        round_down: 13,
+        // Linux `SHM_REMAP`（`0o40000`）：替换目标地址区间上已有的映射（要求 `addr` 非空）。
+        remap: 14,
+        // Linux `SHM_EXEC`（`0o100000`）：允许附着区域执行代码。
+        exec: 15,
+    }
+}
+
+/// System V 共享内存段元数据与统计信息（对应 Linux `struct shmid_ds`）。
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct SharedMemoryStat {
+    /// 所有权与权限位（`shm_perm`）。
+    pub permissions: IpcPermissions,
+    /// 共享内存段字节大小（`shm_segsz`）。
+    pub segment_size: usize,
+    /// 最近一次成功 `shmat` 的时间戳（`shm_atime`）。
+    pub last_attach_time: u64,
+    /// 最近一次成功 `shmdt` 的时间戳（`shm_dtime`）。
+    pub last_detach_time: u64,
+    /// 段创建或最近一次 `IPC_SET` 的时间戳（`shm_ctime`）。
+    pub change_time: u64,
+    /// 创建该段的进程 ID（`shm_cpid`）。
+    pub creator_pid: usize,
+    /// 最近一次 `shmat` / `shmdt` 的进程 ID（`shm_lpid`）。
+    pub last_op_pid: usize,
+    /// 当前附着（映射）计数（`shm_nattch`）。
+    pub attach_count: usize,
+}
+
+/// 匿名映射在底层寄存器 ABI 中表示「无文件描述符」的哨兵值（对应 POSIX `fd = -1`）。
+pub const MMAP_NO_FD: usize = usize::MAX;
+
+// 内存映射访问权限位，布局与 Linux `PROT_*` 一致：
+// - `read` (bit 0) = `PROT_READ` (`0x1`)
+// - `write` (bit 1) = `PROT_WRITE` (`0x2`)
+// - `execute` (bit 2) = `PROT_EXEC` (`0x4`)
+// 全零表示 `PROT_NONE`。
+bits! {
+    pub type MemoryProtection : u32 {
+        read: 0,
+        write: 1,
+        execute: 2,
+    }
+}
+
+impl MemoryProtection {
+    /// 不可访问（`PROT_NONE`）。
+    pub const fn none() -> Self {
+        Self::new()
+    }
+
+    /// 只读（`PROT_READ`）。
+    pub const fn read_only() -> Self {
+        Self::from(0x1)
+    }
+
+    /// 读写（`PROT_READ | PROT_WRITE`）。
+    pub const fn read_write() -> Self {
+        Self::from(0x3)
+    }
+
+    /// 读执行（`PROT_READ | PROT_EXEC`）。
+    pub const fn read_exec() -> Self {
+        Self::from(0x5)
+    }
+}
+
+// 内存映射标志位，布局与 Linux `MAP_*` 一致：
+// - `shared` (bit 0) = `MAP_SHARED` (`0x01`)
+// - `private` (bit 1) = `MAP_PRIVATE` (`0x02`)
+// - `fixed` (bit 4) = `MAP_FIXED` (`0x10`)
+// - `anonymous` (bit 5) = `MAP_ANONYMOUS` (`0x20`)
+// - `fixed_no_replace` (bit 20) = `MAP_FIXED_NOREPLACE` (`0x100000`)
+bits! {
+    pub type MemoryMapFlags : u32 {
+        shared: 0,
+        private: 1,
+        fixed: 4,
+        anonymous: 5,
+        fixed_no_replace: 20,
+    }
+}
+
+impl MemoryMapFlags {
+    /// 私有匿名映射（`MAP_PRIVATE | MAP_ANONYMOUS`）。
+    pub const fn private_anonymous() -> Self {
+        Self::from(0x22)
+    }
+
+    /// 共享匿名映射（`MAP_SHARED | MAP_ANONYMOUS`）。
+    pub const fn shared_anonymous() -> Self {
+        Self::from(0x21)
+    }
+
+    /// 私有文件映射（`MAP_PRIVATE`）。
+    pub const fn private_file() -> Self {
+        Self::from(0x02)
+    }
+
+    /// 共享文件映射（`MAP_SHARED`）。
+    pub const fn shared_file() -> Self {
+        Self::from(0x01)
+    }
+}
+
+// 内存同步标志位，布局与 Linux `MS_*` 一致：
+// - `async_sync` (bit 0) = `MS_ASYNC` (`0x1`)
+// - `invalidate` (bit 1) = `MS_INVALIDATE` (`0x2`)
+// - `sync` (bit 2) = `MS_SYNC` (`0x4`)
+bits! {
+    pub type MemorySyncFlags : u32 {
+        async_sync: 0,
+        invalidate: 1,
+        sync: 2,
+    }
+}
+
 /// 在 `set_re_uid` / `set_re_gid` / `set_res_uid` / `set_res_gid` 中表示「不修改该 ID 字段」的哨兵值
 /// （对应 POSIX `(uid_t)-1` / `(gid_t)-1`）。
 pub const ID_UNCHANGED: u32 = u32::MAX;
+
+/// `wait_pid` 的目标子进程选择器（对应 Linux `waitpid(2)` 的 `pid` 参数语义）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaitTarget {
+    /// 等待任意子进程（对应 Linux `pid == -1`）。
+    Any,
+    /// 等待指定任务/进程 ID（对应 Linux `pid > 0`）。
+    Task(usize),
+    /// 等待与调用者同进程组的任意子进程（对应 Linux `pid == 0`）。
+    CurrentProcessGroup,
+    /// 等待指定进程组的任意子进程（对应 Linux `pid < -1`，值为 `|pid|`）。
+    ProcessGroup(usize),
+}
+
+impl WaitTarget {
+    /// 编码为与 Linux `waitpid(2)` 一致的有符号 `i64` 参数，用于寄存器传递。
+    #[inline]
+    pub const fn to_raw(self) -> i64 {
+        match self {
+            Self::Any => -1,
+            Self::CurrentProcessGroup => 0,
+            Self::Task(id) => id as i64,
+            Self::ProcessGroup(pgid) => -(pgid as i64),
+        }
+    }
+
+    /// 从 Linux `waitpid(2)` 风格的有符号 `i64` 解码为 [`WaitTarget`]。
+    #[inline]
+    pub const fn from_raw(raw: i64) -> Self {
+        if raw == -1 {
+            Self::Any
+        } else if raw == 0 {
+            Self::CurrentProcessGroup
+        } else if raw > 0 {
+            Self::Task(raw as usize)
+        } else {
+            Self::ProcessGroup(raw.unsigned_abs() as usize)
+        }
+    }
+}
+
+// `wait_pid` 选项标志位，布局与 Linux `<sys/wait.h>` 一致：
+// - `no_hang` (bit 0) = `WNOHANG` (`0x1`)
+// - `untraced` (bit 1) = `WUNTRACED` (`0x2`)
+// - `continued` (bit 3) = `WCONTINUED` (`0x8`)
+// - `no_wait` (bit 24) = `WNOWAIT` (`0x0100_0000`)
+bits! {
+    pub type WaitOptions : u32 {
+        no_hang: 0,
+        untraced: 1,
+        continued: 3,
+        no_wait: 24,
+    }
+}
+
+/// 子进程退出状态编码（对应 POSIX `wstatus`）。
+///
+/// 正常退出时高字节保存退出码低 8 位：`((code & 0xff) << 8)`，低 7 位为 0。
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WaitStatus(pub i32);
+
+impl WaitStatus {
+    /// 构造正常退出的状态值（`WIFEXITED` 为真，`WEXITSTATUS == code & 0xff`）。
+    #[inline]
+    pub const fn exited(code: i32) -> Self {
+        Self((code & 0xff) << 8)
+    }
+
+    /// 返回底层 POSIX `wstatus` 原始整数。
+    #[inline]
+    pub const fn raw(self) -> i32 {
+        self.0
+    }
+
+    /// 判断子进程是否正常退出（对应 `WIFEXITED`）。
+    #[inline]
+    pub const fn is_exited(self) -> bool {
+        (self.0 & 0x7f) == 0
+    }
+
+    /// 若正常退出则返回退出码（对应 `WEXITSTATUS`）。
+    #[inline]
+    pub const fn exit_code(self) -> Option<i32> {
+        if self.is_exited() {
+            Some((self.0 >> 8) & 0xff)
+        } else {
+            None
+        }
+    }
+}
 
 numeric! {
     pub enum RebootCommand: u32 {
@@ -633,5 +945,16 @@ numeric! {
         MSG_SEND = 30,
         MSG_RECV = 31,
         MSG_CTL = 32,
+        MMAP = 33,
+        MUNMAP = 34,
+        MPROTECT = 35,
+        MSYNC = 36,
+        SHM_GET = 37,
+        SHM_ATTACH = 38,
+        SHM_DETACH = 39,
+        SHM_CTL = 40,
+        PIPE = 41,
+        WAIT_PID = 42,
+        SLEEP = 43,
     }
 }

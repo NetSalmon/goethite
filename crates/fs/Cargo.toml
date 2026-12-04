@@ -1,8 +1,9 @@
 [package]
 name = "goethite-fs"
-version = "0.1.0"
-edition = "2024"
-license = "GPL-3.0-or-later"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
 
 [lib]
 test = false
@@ -10,8 +11,8 @@ bench = false
 doctest = false
 
 [dependencies]
-goethite-config = { path = "../config" }
-goethite-id-alloc = { path = "../id-alloc" }
-goethite-macros = { path = "../macros" }
-goethite-sync = { path = "../sync" }
-thiserror = { version = "2.0.20", default-features = false }
+goethite-config.workspace = true
+goethite-id-alloc.workspace = true
+goethite-macros.workspace = true
+goethite-sync.workspace = true
+thiserror.workspace = true

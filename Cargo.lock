@@ -98,6 +98,7 @@ dependencies = [
  "goethite-abi",
  "goethite-config",
  "goethite-console",
+ "goethite-dashmap",
  "goethite-elf",
  "goethite-fs",
  "goethite-id-alloc",
@@ -121,6 +122,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "goethite-async-runtime"
+version = "0.1.0"
+
+[[package]]
 name = "goethite-bitmap"
 version = "0.1.0"
 dependencies = [
@@ -140,6 +145,13 @@ version = "0.1.0"
 dependencies = [
  "goethite-riscv64",
  "goethite-test",
+]
+
+[[package]]
+name = "goethite-dashmap"
+version = "0.1.0"
+dependencies = [
+ "goethite-sync",
 ]
 
 [[package]]

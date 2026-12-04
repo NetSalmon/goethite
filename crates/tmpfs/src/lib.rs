@@ -24,7 +24,7 @@ use goethite_config::{MAX_SYMLINK_HOPS, PATH_SEPARATOR};
 use goethite_fs::{
     error::{FsError, FsResult},
     path::{Path, PathBuf},
-    types::{FileType, FileMode},
+    types::{FileMode, FileType},
     vfs::{File, FileSystem, OpenFlags, Stat, file_ops::FileOps},
 };
 use goethite_sync::RwLock;
@@ -487,8 +487,11 @@ impl FileSystem for TmpFs {
         if entries.contains_key(&name) {
             return Err(FsError::AlreadyExists);
         }
-        let link =
-            TmpInode::new_symlink(self.alloc_inode_id(), String::from(target), self.quota.clone());
+        let link = TmpInode::new_symlink(
+            self.alloc_inode_id(),
+            String::from(target),
+            self.quota.clone(),
+        );
         entries.insert(name, link);
         Ok(())
     }

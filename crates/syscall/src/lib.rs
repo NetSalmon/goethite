@@ -3,8 +3,10 @@
 use core::arch::asm;
 
 use goethite_abi::{
-    Fd, ForkFlags, IpcControlCommand, IpcFlags, MessageFlags, MessageQueueStat, PosixErrno,
-    RebootCommand, Syscall, SyscallOps, SyscallResult,
+    Fd, ForkFlags, IpcControlCommand, IpcFlags, MMAP_NO_FD, MemoryMapFlags, MemoryProtection,
+    MemorySyncFlags, MessageFlags, MessageQueueStat, PosixErrno, RebootCommand,
+    SharedMemoryAttachFlags, SharedMemoryStat, Syscall, SyscallOps, SyscallResult, WaitOptions,
+    WaitStatus, WaitTarget,
 };
 
 pub fn syscall(args: [u64; 8]) -> SyscallResult<u64> {
@@ -155,6 +157,42 @@ impl SyscallOps for Syscalls {
     fn wait(tid: usize) -> SyscallResult<usize> {
         let result = syscall([tid as u64, 0, 0, 0, 0, 0, 0, Syscall::WAIT.into()]);
         result.map(|v| v as usize)
+    }
+
+    fn wait_pid(
+        target: WaitTarget,
+        options: WaitOptions,
+    ) -> SyscallResult<Option<(usize, WaitStatus)>> {
+        let mut raw_status = 0i32;
+        let tid = syscall([
+            target.to_raw() as u64,
+            (&mut raw_status as *mut i32) as u64,
+            u32::from(options) as u64,
+            0,
+            0,
+            0,
+            0,
+            Syscall::WAIT_PID.into(),
+        ])?;
+        if tid == 0 {
+            Ok(None)
+        } else {
+            Ok(Some((tid as usize, WaitStatus(raw_status))))
+        }
+    }
+
+    fn sleep(duration: core::time::Duration) -> SyscallResult<()> {
+        syscall([
+            duration.as_secs(),
+            duration.subsec_nanos() as u64,
+            0,
+            0,
+            0,
+            0,
+            0,
+            Syscall::SLEEP.into(),
+        ])
+        .map(|_| ())
     }
 
     fn yield_now() -> SyscallResult<()> {
@@ -390,5 +428,141 @@ impl SyscallOps for Syscalls {
             Syscall::MSG_CTL.into(),
         ])
         .map(|_| ())
+    }
+
+    fn memory_map(
+        addr: Option<usize>,
+        len: usize,
+        prot: MemoryProtection,
+        flags: MemoryMapFlags,
+        fd: Option<Fd>,
+        offset: usize,
+    ) -> SyscallResult<usize> {
+        syscall([
+            addr.unwrap_or(0) as u64,
+            len as u64,
+            u32::from(prot) as u64,
+            u32::from(flags) as u64,
+            fd.unwrap_or(MMAP_NO_FD) as u64,
+            offset as u64,
+            0,
+            Syscall::MMAP.into(),
+        ])
+        .map(|va| va as usize)
+    }
+
+    fn memory_unmap(addr: usize, len: usize) -> SyscallResult<()> {
+        syscall([
+            addr as u64,
+            len as u64,
+            0,
+            0,
+            0,
+            0,
+            0,
+            Syscall::MUNMAP.into(),
+        ])
+        .map(|_| ())
+    }
+
+    fn memory_protect(addr: usize, len: usize, prot: MemoryProtection) -> SyscallResult<()> {
+        syscall([
+            addr as u64,
+            len as u64,
+            u32::from(prot) as u64,
+            0,
+            0,
+            0,
+            0,
+            Syscall::MPROTECT.into(),
+        ])
+        .map(|_| ())
+    }
+
+    fn memory_sync(addr: usize, len: usize, flags: MemorySyncFlags) -> SyscallResult<()> {
+        syscall([
+            addr as u64,
+            len as u64,
+            u32::from(flags) as u64,
+            0,
+            0,
+            0,
+            0,
+            Syscall::MSYNC.into(),
+        ])
+        .map(|_| ())
+    }
+
+    fn shared_memory_get(key: usize, size: usize, flags: IpcFlags) -> SyscallResult<usize> {
+        syscall([
+            key as u64,
+            size as u64,
+            u32::from(flags) as u64,
+            0,
+            0,
+            0,
+            0,
+            Syscall::SHM_GET.into(),
+        ])
+        .map(|id| id as usize)
+    }
+
+    fn shared_memory_attach(
+        shm_id: usize,
+        addr: Option<usize>,
+        flags: SharedMemoryAttachFlags,
+    ) -> SyscallResult<usize> {
+        syscall([
+            shm_id as u64,
+            addr.unwrap_or(0) as u64,
+            u32::from(flags) as u64,
+            0,
+            0,
+            0,
+            0,
+            Syscall::SHM_ATTACH.into(),
+        ])
+        .map(|va| va as usize)
+    }
+
+    fn shared_memory_detach(addr: usize) -> SyscallResult<()> {
+        syscall([addr as u64, 0, 0, 0, 0, 0, 0, Syscall::SHM_DETACH.into()]).map(|_| ())
+    }
+
+    fn shared_memory_ctl(
+        shm_id: usize,
+        command: IpcControlCommand,
+        buf: Option<&mut SharedMemoryStat>,
+    ) -> SyscallResult<()> {
+        let buf_ptr = match buf {
+            Some(stat) => (stat as *mut SharedMemoryStat) as u64,
+            None => 0,
+        };
+        syscall([
+            shm_id as u64,
+            u32::from(command) as u64,
+            buf_ptr,
+            0,
+            0,
+            0,
+            0,
+            Syscall::SHM_CTL.into(),
+        ])
+        .map(|_| ())
+    }
+
+    fn pipe(flags: u32) -> SyscallResult<(Fd, Fd)> {
+        let mut fds = [0usize; 2];
+        syscall([
+            fds.as_mut_ptr() as u64,
+            flags as u64,
+            0,
+            0,
+            0,
+            0,
+            0,
+            Syscall::PIPE.into(),
+        ])?;
+        Ok((fds[0], fds[1]))
     }
 }

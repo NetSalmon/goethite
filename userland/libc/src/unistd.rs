@@ -11,7 +11,7 @@ use core::{
     slice, str,
 };
 
-use goethite_abi::{PosixErrno, SyscallResult, SyscallOps};
+use goethite_abi::{PosixErrno, SyscallOps, SyscallResult};
 use goethite_syscall::Syscalls;
 
 use crate::{
@@ -227,25 +227,19 @@ pub const WNOHANG: c_int = 1;
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn waitpid(pid: c_int, status: *mut c_int, options: c_int) -> c_int {
-    let target = if pid <= 0 { 0usize } else { pid as usize };
-    loop {
-        match Syscalls::wait(target) {
-            Ok(tid) => {
-                if !status.is_null() {
-                    unsafe { *status = 0 };
-                }
-                return tid as c_int;
+    let target = goethite_abi::WaitTarget::from_raw(pid as i64);
+    let opts = goethite_abi::WaitOptions::from(options as u32);
+    match Syscalls::wait_pid(target, opts) {
+        Ok(Some((tid, wstatus))) => {
+            if !status.is_null() {
+                unsafe { *status = wstatus.raw() };
             }
-            Err(PosixErrno::EAGAIN) => {
-                if (options & WNOHANG) != 0 {
-                    return 0;
-                }
-                let _ = Syscalls::yield_now();
-            }
-            Err(e) => {
-                set_errno(e.0 as c_int);
-                return -1;
-            }
+            tid as c_int
+        }
+        Ok(None) => 0,
+        Err(e) => {
+            set_errno(e.0 as c_int);
+            -1
         }
     }
 }
@@ -253,6 +247,28 @@ pub unsafe extern "C" fn waitpid(pid: c_int, status: *mut c_int, options: c_int)
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wait(status: *mut c_int) -> c_int {
     unsafe { waitpid(-1, status, 0) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sleep(seconds: u32) -> u32 {
+    match Syscalls::sleep(core::time::Duration::from_secs(seconds as u64)) {
+        Ok(()) => 0,
+        Err(e) => {
+            set_errno(e.0 as c_int);
+            seconds
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn usleep(usec: u32) -> c_int {
+    match Syscalls::sleep(core::time::Duration::from_micros(usec as u64)) {
+        Ok(()) => 0,
+        Err(e) => {
+            set_errno(e.0 as c_int);
+            -1
+        }
+    }
 }
 
 #[unsafe(no_mangle)]

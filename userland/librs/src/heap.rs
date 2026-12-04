@@ -65,6 +65,12 @@ impl<const N: usize> LockedHeap<N> {
     }
 }
 
+impl<const N: usize> Default for LockedHeap<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 unsafe impl<const N: usize> GlobalAlloc for LockedHeap<N> {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let mut guard = self.inner.lock();

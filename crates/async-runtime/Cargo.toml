@@ -1,0 +1,11 @@
+[package]
+name = "goethite-async-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lib]
+test = false
+bench = false
+doctest = false

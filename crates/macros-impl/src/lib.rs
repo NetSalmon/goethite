@@ -463,6 +463,12 @@ pub fn derive_id(input: TokenStream) -> TokenStream {
 
         impl ::core::cmp::Eq for #name {}
 
+        impl ::core::hash::Hash for #name {
+            fn hash<__H: ::core::hash::Hasher>(&self, state: &mut __H) {
+                ::core::hash::Hash::hash(&self.#field, state);
+            }
+        }
+
         impl ::core::cmp::PartialOrd for #name {
             fn partial_cmp(&self, other: &Self) -> ::core::option::Option<::core::cmp::Ordering> {
                 ::core::cmp::PartialOrd::partial_cmp(&self.#field, &other.#field)

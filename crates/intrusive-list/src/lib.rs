@@ -39,9 +39,11 @@ impl IntrusiveList {
 
     /// 把 `item` 作为新的头节点插入链表。
     ///
-    /// `item` 必须指向一段可写内存，其首字用来存放原头节点，从而把新节点接到
-    /// 链表前部。
-    pub fn push(&mut self, item: *mut usize) {
+    /// # Safety
+    ///
+    /// `item` 必须指向一段对齐且可写的有效内存，其首字用来存放原头节点，从而把新节点接到
+    /// 链表前部；且在节点仍位于链表中期间，该内存必须保持有效且不被并发修改。
+    pub unsafe fn push(&mut self, item: *mut usize) {
         unsafe { *item = self.next as usize };
         self.next = item;
     }

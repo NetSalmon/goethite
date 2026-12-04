@@ -51,6 +51,15 @@ pub enum FsError {
     /// 内存不足（ENOMEM）。
     #[error("out of memory")]
     OutOfMemory,
+    /// 操作会阻塞或资源暂时不可用（EAGAIN / EWOULDBLOCK）。
+    #[error("resource temporarily unavailable")]
+    WouldBlock,
+    /// 不支持偏移定位，如管道或消息队列（ESPIPE）。
+    #[error("illegal seek")]
+    IllegalSeek,
+    /// 管道或套接字对端已关闭（EPIPE）。
+    #[error("broken pipe")]
+    BrokenPipe,
     /// 不支持的操作（ENOTSUP）。
     #[error("operation not supported")]
     Unsupported,
@@ -64,6 +73,7 @@ impl FsError {
         match self {
             NotFound => 2,          // ENOENT
             Io => 5,                // EIO
+            WouldBlock => 11,       // EAGAIN
             OutOfMemory => 12,      // ENOMEM
             PermissionDenied => 13, // EACCES
             Busy => 16,             // EBUSY
@@ -74,7 +84,9 @@ impl FsError {
             IsDirectory => 21,      // EISDIR
             InvalidArgument => 22,  // EINVAL
             NoSpace => 28,          // ENOSPC
+            IllegalSeek => 29,      // ESPIPE
             ReadOnly => 30,         // EROFS
+            BrokenPipe => 32,       // EPIPE
             NameTooLong => 36,      // ENAMETOOLONG
             NotEmpty => 39,         // ENOTEMPTY
             TooManyLinks => 40,     // ELOOP

@@ -1,7 +1,9 @@
 [package]
 name = "goethite-syscall"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
 
 [lib]
 test = false
@@ -9,5 +11,5 @@ bench = false
 doctest = false
 
 [dependencies]
-goethite-abi = { path = "../abi" }
-goethite-riscv64 = { path = "../riscv64" }
+goethite-abi.workspace = true
+goethite-riscv64.workspace = true

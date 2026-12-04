@@ -11,7 +11,7 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use goethite_fs::{
     device::Whence,
     error::{FsError, FsResult},
-    types::{FileType, FileMode},
+    types::{FileMode, FileType},
     vfs::{DirEntry, OpenFlags, Stat, file_ops::FileOps},
 };
 use goethite_sync::{RwLock, SpinLock};
@@ -197,7 +197,9 @@ impl TmpInode {
     pub(crate) fn parent_or_self(self: &Arc<Self>) -> FsResult<Arc<Self>> {
         let inner = self.inner.read();
         match &inner.kind {
-            NodeKind::Directory { parent, .. } => Ok(parent.upgrade().unwrap_or_else(|| self.clone())),
+            NodeKind::Directory { parent, .. } => {
+                Ok(parent.upgrade().unwrap_or_else(|| self.clone()))
+            }
             _ => Err(FsError::NotDirectory),
         }
     }
@@ -259,7 +261,9 @@ impl FileOps for TmpFileOps {
             return Ok(0);
         }
         let offset = usize::try_from(offset).map_err(|_| FsError::InvalidArgument)?;
-        let end = offset.checked_add(buf.len()).ok_or(FsError::InvalidArgument)?;
+        let end = offset
+            .checked_add(buf.len())
+            .ok_or(FsError::InvalidArgument)?;
 
         let mut inner = self.inode.inner.write();
         let NodeKind::Regular(data) = &mut inner.kind else {

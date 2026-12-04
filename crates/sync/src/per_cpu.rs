@@ -17,7 +17,7 @@ use core::{
     ops::{Deref, DerefMut},
 };
 
-use goethite_riscv64::{disable_interrupts, restore_interrupts, registers::gpr::Tp};
+use goethite_riscv64::{disable_interrupts, registers::gpr::Tp, restore_interrupts};
 
 /// 当前 hart 槽位的守卫，由 [`PerCpu::current`] 返回。
 ///

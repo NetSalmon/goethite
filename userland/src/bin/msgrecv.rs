@@ -2,8 +2,8 @@
 #![no_main]
 
 use goethite_userland::{
-    IpcFlags, IpcControlCommand, MessageFlags, MessageQueueStat, PosixErrno, SyscallOps, Syscalls, args, eprintln, exit,
-    println,
+    IpcControlCommand, IpcFlags, MessageFlags, MessageQueueStat, PosixErrno, SyscallOps, Syscalls,
+    args, eprintln, exit, println,
 };
 
 const DEFAULT_KEY: usize = 0x1234;
