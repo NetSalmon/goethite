@@ -2,6 +2,7 @@
 
 #[allow(unused_imports)]
 use super::*;
+use crate::ipc::message;
 
 /// 消息队列文件系统（`mqueue`），将命名消息队列封装为可读写的文件节点。
 pub struct MessageQueueFs {
@@ -16,7 +17,7 @@ impl MessageQueueFs {
     }
 
     fn stat_id(id: MessageId) -> FsResult<Stat> {
-        let ds = control_queue(id, MessageQueueCommand::Stat)
+        let ds = message::control(id, MessageQueueCommand::Stat)
             .map_err(errno_to_fs_error)?
             .ok_or(FsError::NotFound)?;
         Ok(Stat {
@@ -51,7 +52,7 @@ impl FileOps for MessageQueueFileOps {
         let msg_flags = MessageFlags::builder()
             .set_no_wait(self.flags.non_blocking())
             .build();
-        let msg = receive_message(self.id, buf.len(), 0, msg_flags).map_err(errno_to_fs_error)?;
+        let msg = message::receive(self.id, buf.len(), 0, msg_flags).map_err(errno_to_fs_error)?;
         let len = msg.payload.len();
         buf[..len].copy_from_slice(&msg.payload);
         Ok(len)
@@ -65,7 +66,7 @@ impl FileOps for MessageQueueFileOps {
         let msg_flags = MessageFlags::builder()
             .set_no_wait(self.flags.non_blocking())
             .build();
-        send_message(self.id, msg, msg_flags).map_err(errno_to_fs_error)?;
+        message::send(self.id, msg, msg_flags).map_err(errno_to_fs_error)?;
         Ok(buf.len())
     }
 
@@ -122,7 +123,7 @@ impl FileSystem for MessageQueueFs {
                     .set_create(true)
                     .set_mode(default_perm_bits(mode) as u32)
                     .build();
-                let id = open_queue(IPC_PRIVATE, ipc_flags).map_err(errno_to_fs_error)?;
+                let id = message::open(IPC_PRIVATE, ipc_flags).map_err(errno_to_fs_error)?;
                 vac.insert(id);
                 id
             }
@@ -150,7 +151,7 @@ impl FileSystem for MessageQueueFs {
             return Err(FsError::IsDirectory);
         };
         let (_, id) = self.queues.remove(name).ok_or(FsError::NotFound)?;
-        control_queue(id, MessageQueueCommand::Remove).map_err(errno_to_fs_error)?;
+        message::control(id, MessageQueueCommand::Remove).map_err(errno_to_fs_error)?;
         Ok(())
     }
 

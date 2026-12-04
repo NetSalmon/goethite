@@ -299,7 +299,7 @@ pub fn handle_syscall(regs: &Registers) -> SyscallOutcome {
             if regs.a1 == 0 && max_size != 0 {
                 return SyscallOutcome::Return((-i64::from(Errno::EFAULT)) as u64);
             }
-            match crate::ipc::message::receive_message(
+            match crate::ipc::message::receive(
                 MessageId(regs.a0 as usize),
                 max_size,
                 regs.a3 as i64,

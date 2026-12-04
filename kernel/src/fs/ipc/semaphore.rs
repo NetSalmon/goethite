@@ -2,6 +2,7 @@
 
 #[allow(unused_imports)]
 use super::*;
+use crate::ipc::semaphore;
 
 /// 信号量文件系统（`semfs`），将命名单信号量封装为类似 Linux `eventfd` 的 8 字节计数文件：
 /// - `write` 写入小端 `u64` 增量执行 V（释放）操作；
@@ -19,11 +20,11 @@ impl SemaphoreFs {
 
     fn stat_id(id: SemaphoreId) -> FsResult<Stat> {
         let SemaphoreControlResult::Stat(ds) =
-            control_semaphore(id, SemaphoreCommand::Stat).map_err(errno_to_fs_error)?
+            semaphore::control(id, SemaphoreCommand::Stat).map_err(errno_to_fs_error)?
         else {
             return Err(FsError::Io);
         };
-        let val = match control_semaphore(id, SemaphoreCommand::GetVal(0)) {
+        let val = match semaphore::control(id, SemaphoreCommand::GetVal(0)) {
             Ok(SemaphoreControlResult::Value(v)) => v as u64,
             _ => 0,
         };
@@ -60,8 +61,8 @@ impl FileOps for SemaphoreFileOps {
             return Err(FsError::InvalidArgument);
         }
         let op = SemaphoreOp::acquire(0).with_no_wait(self.flags.non_blocking());
-        operate_semaphore(self.id, &[op]).map_err(errno_to_fs_error)?;
-        let val = match control_semaphore(self.id, SemaphoreCommand::GetVal(0))
+        semaphore::operate(self.id, &[op]).map_err(errno_to_fs_error)?;
+        let val = match semaphore::control(self.id, SemaphoreCommand::GetVal(0))
             .map_err(errno_to_fs_error)?
         {
             SemaphoreControlResult::Value(v) => v as u64,
@@ -85,7 +86,7 @@ impl FileOps for SemaphoreFileOps {
             return Err(FsError::InvalidArgument);
         }
         let op = SemaphoreOp::new(0, delta as i16).with_no_wait(self.flags.non_blocking());
-        operate_semaphore(self.id, &[op]).map_err(errno_to_fs_error)?;
+        semaphore::operate(self.id, &[op]).map_err(errno_to_fs_error)?;
         Ok(8)
     }
 
@@ -142,7 +143,7 @@ impl FileSystem for SemaphoreFs {
                     .set_create(true)
                     .set_mode(default_perm_bits(mode) as u32)
                     .build();
-                let id = open_semaphore(IPC_PRIVATE, 1, ipc_flags).map_err(errno_to_fs_error)?;
+                let id = semaphore::open(IPC_PRIVATE, 1, ipc_flags).map_err(errno_to_fs_error)?;
                 vac.insert(id);
                 id
             }
@@ -170,7 +171,7 @@ impl FileSystem for SemaphoreFs {
             return Err(FsError::IsDirectory);
         };
         let (_, id) = self.semaphores.remove(name).ok_or(FsError::NotFound)?;
-        control_semaphore(id, SemaphoreCommand::Remove).map_err(errno_to_fs_error)?;
+        semaphore::control(id, SemaphoreCommand::Remove).map_err(errno_to_fs_error)?;
         Ok(())
     }
 

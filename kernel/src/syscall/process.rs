@@ -181,7 +181,7 @@ pub(super) fn exit(code: i32) -> SyscallResult<()> {
         (!group_alive).then_some(tgid.0)
     };
     if let Some(pid) = cleanup_tgid {
-        crate::ipc::semaphore::cleanup_process_semaphores(pid);
+        crate::ipc::semaphore::cleanup_process(pid);
     }
     Ok(())
 }

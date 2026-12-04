@@ -519,21 +519,21 @@ fn current_caller() -> (Credential, usize) {
 }
 
 /// 获取或创建 System V 消息队列（对应 `msgget(2)`）。
-pub fn open_queue(key: usize, flags: IpcFlags) -> SyscallResult<MessageId> {
+pub fn open(key: usize, flags: IpcFlags) -> SyscallResult<MessageId> {
     let (cred, _) = current_caller();
     let now = Time::read();
     MESSAGE_QUEUES.get(key, flags, &cred, now)
 }
 
 /// 向指定消息队列发送一条消息（对应 `msgsnd(2)`）。
-pub fn send_message(id: MessageId, message: Message, flags: MessageFlags) -> SyscallResult<()> {
+pub fn send(id: MessageId, message: Message, flags: MessageFlags) -> SyscallResult<()> {
     let (cred, pid) = current_caller();
     let now = Time::read();
     MESSAGE_QUEUES.send(id, message, flags, &cred, pid, now)
 }
 
 /// 从指定消息队列接收一条消息（对应 `msgrcv(2)`）。
-pub fn receive_message(
+pub fn receive(
     id: MessageId,
     max_size: usize,
     message_type: i64,
@@ -545,10 +545,7 @@ pub fn receive_message(
 }
 
 /// 对指定消息队列执行控制操作（对应 `msgctl(2)`）。
-pub fn control_queue(
-    id: MessageId,
-    cmd: MessageQueueCommand,
-) -> SyscallResult<Option<MessageQueueStat>> {
+pub fn control(id: MessageId, cmd: MessageQueueCommand) -> SyscallResult<Option<MessageQueueStat>> {
     let (cred, _) = current_caller();
     let now = Time::read();
     MESSAGE_QUEUES.control(id, cmd, &cred, now)

@@ -4,7 +4,7 @@
 use super::*;
 
 pub(super) fn message_queue_get(key: usize, flags: IpcFlags) -> SyscallResult<usize> {
-    crate::ipc::message::open_queue(key, flags).map(MessageId::into_usize)
+    crate::ipc::message::open(key, flags).map(MessageId::into_usize)
 }
 
 pub(super) fn message_queue_send(
@@ -14,7 +14,7 @@ pub(super) fn message_queue_send(
     flags: MessageFlags,
 ) -> SyscallResult<()> {
     let message = Message::new(msgtyp, payload.to_vec())?;
-    crate::ipc::message::send_message(MessageId(msqid), message, flags)
+    crate::ipc::message::send(MessageId(msqid), message, flags)
 }
 
 pub(super) fn message_queue_recv(
@@ -23,7 +23,7 @@ pub(super) fn message_queue_recv(
     msgtyp: i64,
     flags: MessageFlags,
 ) -> SyscallResult<(i64, usize)> {
-    let msg = crate::ipc::message::receive_message(MessageId(msqid), buf.len(), msgtyp, flags)?;
+    let msg = crate::ipc::message::receive(MessageId(msqid), buf.len(), msgtyp, flags)?;
     let len = msg.payload.len();
     buf[..len].copy_from_slice(&msg.payload);
     Ok((msg.message_type, len))
@@ -38,7 +38,7 @@ pub(super) fn message_queue_ctl(
         IpcControlCommand::STAT => {
             let ds = buf.ok_or(Errno::EFAULT)?;
             if let Some(stat) =
-                crate::ipc::message::control_queue(MessageId(msqid), MessageQueueCommand::Stat)?
+                crate::ipc::message::control(MessageId(msqid), MessageQueueCommand::Stat)?
             {
                 *ds = stat;
             }
@@ -47,11 +47,11 @@ pub(super) fn message_queue_ctl(
         IpcControlCommand::SET => {
             let ds = buf.ok_or(Errno::EFAULT)?;
             let attr = MessageQueueAttrs::from(&*ds);
-            crate::ipc::message::control_queue(MessageId(msqid), MessageQueueCommand::Set(attr))?;
+            crate::ipc::message::control(MessageId(msqid), MessageQueueCommand::Set(attr))?;
             Ok(())
         }
         IpcControlCommand::REMOVE_ID => {
-            crate::ipc::message::control_queue(MessageId(msqid), MessageQueueCommand::Remove)?;
+            crate::ipc::message::control(MessageId(msqid), MessageQueueCommand::Remove)?;
             Ok(())
         }
         _ => Err(Errno::EINVAL),
@@ -59,7 +59,7 @@ pub(super) fn message_queue_ctl(
 }
 
 pub(super) fn shared_memory_get(key: usize, size: usize, flags: IpcFlags) -> SyscallResult<usize> {
-    crate::ipc::shared_memory::open_segment(key, size, flags).map(SharedMemoryId::into_usize)
+    crate::ipc::shared_memory::open(key, size, flags).map(SharedMemoryId::into_usize)
 }
 
 pub(super) fn shared_memory_attach(
@@ -67,11 +67,11 @@ pub(super) fn shared_memory_attach(
     addr: Option<usize>,
     flags: SharedMemoryAttachFlags,
 ) -> SyscallResult<usize> {
-    crate::ipc::shared_memory::attach_segment(SharedMemoryId(shm_id), addr, flags)
+    crate::ipc::shared_memory::attach(SharedMemoryId(shm_id), addr, flags)
 }
 
 pub(super) fn shared_memory_detach(addr: usize) -> SyscallResult<()> {
-    crate::ipc::shared_memory::detach_segment(addr)
+    crate::ipc::shared_memory::detach(addr)
 }
 
 pub(super) fn shared_memory_ctl(
@@ -82,7 +82,7 @@ pub(super) fn shared_memory_ctl(
     match cmd {
         IpcControlCommand::STAT => {
             let ds = buf.ok_or(Errno::EFAULT)?;
-            if let Some(stat) = crate::ipc::shared_memory::control_segment(
+            if let Some(stat) = crate::ipc::shared_memory::control(
                 SharedMemoryId(shm_id),
                 SharedMemoryCommand::Stat,
             )? {
@@ -93,14 +93,14 @@ pub(super) fn shared_memory_ctl(
         IpcControlCommand::SET => {
             let ds = buf.ok_or(Errno::EFAULT)?;
             let attr = SharedMemoryAttrs::from(&*ds);
-            crate::ipc::shared_memory::control_segment(
+            crate::ipc::shared_memory::control(
                 SharedMemoryId(shm_id),
                 SharedMemoryCommand::Set(attr),
             )?;
             Ok(())
         }
         IpcControlCommand::REMOVE_ID => {
-            crate::ipc::shared_memory::control_segment(
+            crate::ipc::shared_memory::control(
                 SharedMemoryId(shm_id),
                 SharedMemoryCommand::Remove,
             )?;

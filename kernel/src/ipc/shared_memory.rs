@@ -540,14 +540,14 @@ fn current_caller() -> (Credential, usize) {
 }
 
 /// 获取或创建 System V 共享内存段（对应 `shmget(2)`）。
-pub fn open_segment(key: usize, size: usize, flags: IpcFlags) -> SyscallResult<SharedMemoryId> {
+pub fn open(key: usize, size: usize, flags: IpcFlags) -> SyscallResult<SharedMemoryId> {
     let (cred, pid) = current_caller();
     let now = Time::read();
     SHARED_MEMORIES.get(key, size, flags, &cred, pid, now)
 }
 
 /// 将指定共享内存段附着到当前进程的地址空间（对应 `shmat(2)`）。
-pub fn attach_segment(
+pub fn attach(
     id: SharedMemoryId,
     addr: Option<usize>,
     flags: SharedMemoryAttachFlags,
@@ -582,7 +582,7 @@ pub fn attach_segment(
 }
 
 /// 将起始虚拟地址为 `addr` 的共享内存段从当前进程地址空间分离（对应 `shmdt(2)`）。
-pub fn detach_segment(addr: usize) -> SyscallResult<()> {
+pub fn detach(addr: usize) -> SyscallResult<()> {
     let tid = (*CURRENT_TASK.current()).ok_or(Errno::ESRCH)?;
     let (pid, vm) = {
         let sched = SCHEDULER.lock();
@@ -597,7 +597,7 @@ pub fn detach_segment(addr: usize) -> SyscallResult<()> {
 }
 
 /// 对指定共享内存段执行控制操作（对应 `shmctl(2)`）。
-pub fn control_segment(
+pub fn control(
     id: SharedMemoryId,
     cmd: SharedMemoryCommand,
 ) -> SyscallResult<Option<SharedMemoryStat>> {
@@ -607,20 +607,20 @@ pub fn control_segment(
 }
 
 /// 从共享内存段指定偏移读取字节（供 VFS 封装层使用）。
-pub fn read_segment_at(id: SharedMemoryId, offset: usize, buf: &mut [u8]) -> SyscallResult<usize> {
+pub fn read_at(id: SharedMemoryId, offset: usize, buf: &mut [u8]) -> SyscallResult<usize> {
     let (cred, _) = current_caller();
     SHARED_MEMORIES.read_at(id, offset, buf, &cred)
 }
 
 /// 向共享内存段指定偏移写入字节（供 VFS 封装层使用）。
-pub fn write_segment_at(id: SharedMemoryId, offset: usize, buf: &[u8]) -> SyscallResult<usize> {
+pub fn write_at(id: SharedMemoryId, offset: usize, buf: &[u8]) -> SyscallResult<usize> {
     let (cred, _) = current_caller();
     let now = Time::read();
     SHARED_MEMORIES.write_at(id, offset, buf, &cred, now)
 }
 
 /// 将共享内存段内容清零（供 VFS `O_TRUNC` 使用）。
-pub fn zero_segment(id: SharedMemoryId) -> SyscallResult<()> {
+pub fn zero(id: SharedMemoryId) -> SyscallResult<()> {
     let (cred, _) = current_caller();
     let now = Time::read();
     SHARED_MEMORIES.zero_all(id, &cred, now)

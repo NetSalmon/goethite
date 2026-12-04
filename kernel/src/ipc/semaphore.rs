@@ -651,31 +651,28 @@ fn current_caller() -> (Credential, usize) {
 }
 
 /// 获取或创建 System V 信号量集合（对应 `semget(2)`）。
-pub fn open_semaphore(key: usize, count: usize, flags: IpcFlags) -> SyscallResult<SemaphoreId> {
+pub fn open(key: usize, count: usize, flags: IpcFlags) -> SyscallResult<SemaphoreId> {
     let (cred, _) = current_caller();
     let now = Time::read();
     SEMAPHORES.get(key, count, flags, &cred, now)
 }
 
 /// 对指定信号量集合原子执行一批操作（对应 `semop(2)`）。
-pub fn operate_semaphore(id: SemaphoreId, ops: &[SemaphoreOp]) -> SyscallResult<()> {
+pub fn operate(id: SemaphoreId, ops: &[SemaphoreOp]) -> SyscallResult<()> {
     let (cred, pid) = current_caller();
     let now = Time::read();
     SEMAPHORES.operate(id, ops, &cred, pid, now)
 }
 
 /// 对指定信号量集合执行控制操作（对应 `semctl(2)`）。
-pub fn control_semaphore(
-    id: SemaphoreId,
-    cmd: SemaphoreCommand,
-) -> SyscallResult<SemaphoreControlResult> {
+pub fn control(id: SemaphoreId, cmd: SemaphoreCommand) -> SyscallResult<SemaphoreControlResult> {
     let (cred, pid) = current_caller();
     let now = Time::read();
     SEMAPHORES.control(id, cmd, &cred, pid, now)
 }
 
 /// 进程退出时回滚并清除该进程在所有信号量集合中的 `SEM_UNDO` 调整量。
-pub fn cleanup_process_semaphores(pid: usize) {
+pub fn cleanup_process(pid: usize) {
     let now = Time::read();
     SEMAPHORES.cleanup_process(pid, now);
 }

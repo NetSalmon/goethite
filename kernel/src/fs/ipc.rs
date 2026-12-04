@@ -45,19 +45,12 @@ pub use self::{
 use crate::{
     ipc::{
         IPC_PRIVATE, IpcFlags,
-        message::{
-            Message, MessageFlags, MessageId, MessageQueueCommand, control_queue, open_queue,
-            receive_message, send_message,
-        },
+        message::{Message, MessageFlags, MessageId, MessageQueueCommand},
         pipe::{DEFAULT_PIPE_CAPACITY, Pipe},
         semaphore::{
-            MAX_SEMAPHORE_VALUE, SemaphoreCommand, SemaphoreControlResult, SemaphoreId,
-            SemaphoreOp, control_semaphore, open_semaphore, operate_semaphore,
+            MAX_SEMAPHORE_VALUE, SemaphoreCommand, SemaphoreControlResult, SemaphoreId, SemaphoreOp,
         },
-        shared_memory::{
-            SharedMemoryCommand, SharedMemoryId, control_segment, open_segment, read_segment_at,
-            write_segment_at, zero_segment,
-        },
+        shared_memory::{SharedMemoryCommand, SharedMemoryId},
     },
     proc::{CURRENT_TASK, credential::Credential, schedule::SCHEDULER},
 };

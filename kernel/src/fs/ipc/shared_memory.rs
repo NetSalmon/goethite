@@ -2,6 +2,7 @@
 
 #[allow(unused_imports)]
 use super::*;
+use crate::ipc::shared_memory;
 
 /// 共享内存文件系统（`shmfs`），将命名共享内存段暴露为支持随机读写、`seek` 与 `mmap` 的普通文件。
 pub struct SharedMemoryFs {
@@ -16,7 +17,7 @@ impl SharedMemoryFs {
     }
 
     fn stat_id(id: SharedMemoryId) -> FsResult<Stat> {
-        let ds = control_segment(id, SharedMemoryCommand::Stat)
+        let ds = shared_memory::control(id, SharedMemoryCommand::Stat)
             .map_err(errno_to_fs_error)?
             .ok_or(FsError::NotFound)?;
         Ok(Stat {
@@ -49,7 +50,7 @@ impl FileOps for SharedMemoryFileOps {
             return Err(FsError::PermissionDenied);
         }
         let off = usize::try_from(offset).map_err(|_| FsError::InvalidArgument)?;
-        read_segment_at(self.id, off, buf).map_err(errno_to_fs_error)
+        shared_memory::read_at(self.id, off, buf).map_err(errno_to_fs_error)
     }
 
     fn write_at(&self, buf: &[u8], offset: u64) -> FsResult<usize> {
@@ -57,7 +58,7 @@ impl FileOps for SharedMemoryFileOps {
             return Err(FsError::PermissionDenied);
         }
         let off = usize::try_from(offset).map_err(|_| FsError::InvalidArgument)?;
-        write_segment_at(self.id, off, buf).map_err(errno_to_fs_error)
+        shared_memory::write_at(self.id, off, buf).map_err(errno_to_fs_error)
     }
 
     fn seek(&self, current: u64, offset: i64, whence: Whence) -> FsResult<i64> {
@@ -124,7 +125,7 @@ impl FileSystem for SharedMemoryFs {
                     .set_create(true)
                     .set_mode(default_perm_bits(mode) as u32)
                     .build();
-                let id = open_segment(IPC_PRIVATE, DEFAULT_SHMFS_SIZE, ipc_flags)
+                let id = shared_memory::open(IPC_PRIVATE, DEFAULT_SHMFS_SIZE, ipc_flags)
                     .map_err(errno_to_fs_error)?;
                 vac.insert(id);
                 id
@@ -132,7 +133,7 @@ impl FileSystem for SharedMemoryFs {
         };
 
         if flags.truncate() && flags.can_write() {
-            zero_segment(id).map_err(errno_to_fs_error)?;
+            shared_memory::zero(id).map_err(errno_to_fs_error)?;
         }
 
         let st = Self::stat_id(id)?;
@@ -157,7 +158,7 @@ impl FileSystem for SharedMemoryFs {
             return Err(FsError::IsDirectory);
         };
         let (_, id) = self.segments.remove(name).ok_or(FsError::NotFound)?;
-        control_segment(id, SharedMemoryCommand::Remove).map_err(errno_to_fs_error)?;
+        shared_memory::control(id, SharedMemoryCommand::Remove).map_err(errno_to_fs_error)?;
         Ok(())
     }
 
