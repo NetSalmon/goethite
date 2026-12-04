@@ -1,15 +1,14 @@
 #![no_std]
 #![allow(unused)]
 
-//! goethite 内核的系统调用接口雏形。
+//! 内核与用户态共享的系统调用 ABI。本 crate 只有类型和编号，没有内核侧实现。
 //!
-//! 本 crate 只刻画「即将落地的系统调用接口的形状」，不包含具体实现：
-//!
-//! - [`Errno`]：以 Linux/POSIX 惯例为蓝本的错误码包装类型。由 `numeric!` 宏生成的
-//!   `#[repr(transparent)]` 新类型，底层为 [`i64`]；数值 `0` 表示成功、非 `0`（取负）
-//!   表示错误（如 `-EINVAL`、`-ENOENT`）。当前大括号内尚未声明具体常量。
-//! - [`Syscall`]：用 Rust 类型安全地描述各底层 syscall 的入参与语义，便于将来
-//!   在内核里按 syscall number 分发。
+//! - [`Errno`]：Linux/POSIX 风格错误码。由 `numeric!` 生成的
+//!   `#[repr(transparent)]` 新类型，底层为 [`i64`]；`0` 表示成功，失败用负值
+//!   （如 `-EINVAL`）。
+//! - [`Syscall`]：系统调用号。
+//! - [`SyscallOps`]：参数约定。默认方法返回 [`Errno::ENOSYS`]。
+//!   内核实现在 `kernel/src/syscall/`，用户态封装在 `goethite-syscall`。
 //!
 
 use goethite_macros::{bits, numeric};
@@ -188,10 +187,9 @@ impl ForkFlags {
 
 /// 系统调用接口的形状。
 ///
-/// 用 Rust 的类型系统把各个底层 syscall 的参数固化下来，方便将来在内核里
-/// 按 syscall number 分发到具体实现。各方法的语义按 Linux/POSIX 惯例描述，
-/// 这只是接口约定，不代表内核已经实现了这些系统调用；方法签名也未预先定死
-/// 返回值，由实现层决定如何表达结果。
+/// 各系统调用的参数约定，语义按 Linux/POSIX 惯例描述。
+/// 默认实现返回 [`Errno::ENOSYS`]。内核实现在 `kernel/src/syscall/`，
+/// 用户态封装在 `goethite-syscall`。返回值统一为 [`SyscallResult`]。
 pub trait SyscallOps {
     /// 打开一个文件（Linux `open`）。
     ///

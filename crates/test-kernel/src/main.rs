@@ -3,7 +3,7 @@
 //! 启动路径刻意保持最小：`boot.s` 设置栈、清 BSS、调用 [`rust_main`]，并挂载
 //! 最小 S 模式陷阱处理入口 `_test_trap_entry`，防止未预期异常导致 QEMU 挂死超时。
 //! 输出走 SBI 调试控制台，退出通过 QEMU virt 的 SiFive test finisher
-//! （地址 `0x0010_0000`）完成，因此 `xtask` 可以拿到真实的进程退出码。
+//! （地址 `0x0010_0000`）完成，调用方可以拿到真实的进程退出码。
 
 #![no_std]
 #![no_main]

@@ -122,10 +122,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "goethite-async-runtime"
-version = "0.1.0"
-
-[[package]]
 name = "goethite-bitmap"
 version = "0.1.0"
 dependencies = [

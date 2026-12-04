@@ -5,15 +5,17 @@
 //!
 //! # 启动流程
 //!
-//! 1. 链接器入口 [`__kernel_entry`]（`src/main.rs`）设置内核栈后调用 [`main`]；
-//!    在此之前，`boot` 模块已建立 Sv39 页表、恒等映射并跳转过来。
-//! 2. [`main`] 从设备树定位物理内存，初始化伙伴系统（[`FRAME_ALLOCATOR`]）。
-//! 3. 内核基础设施由本 crate 的模块与 `goethite-*` 外围 crate 提供。
+//! 1. 链接器入口 `_boot`（[`arch::riscv64::boot`]）在低地址建立 Sv39 页表并
+//!    `sret` 到 [`__kernel_entry`]。
+//! 2. [`__kernel_entry`] 换上 [`KERNEL_STACK`] 后进入 [`main`]。
+//! 3. [`main`] 初始化伙伴系统、高半区页表、设备、PLIC 与文件系统，设置陷阱入口，
+//!    按 [`goethite_config::INIT_PATHS`] 加载第一个用户程序，再切到调度器栈。
 //!
 //! # 模块
 //!
-//! - [`arch`]：架构相关代码（启动页表构建、栈切换、陷阱入口）。
-//! - [`mm`]：内存管理子系统（页表、伙伴系统、SLUB、地址空间）。
+//! - [`arch`]：启动页表、内核栈切换、陷阱入口汇编。
+//! - [`mm`]：页表、伙伴系统、SLUB、地址空间、VMA。
+//! - [`device`]、[`fs`]、[`proc`]、[`syscall`]、[`trap`]：设备、文件系统、进程、系统调用与陷阱。
 
 pub mod arch;
 pub mod device;

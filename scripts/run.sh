@@ -94,7 +94,7 @@ if [[ "$BUILD" -eq 1 ]]; then
 fi
 
 if [[ "$REBUILD_IMG" -eq 1 || ! -f "$IMG" ]]; then
-    MKMINIX="$ROOT/workspace/mkminix.py"
+    MKMINIX="$ROOT/scripts/mkminix.py"
     if [[ ! -f "$MKMINIX" ]]; then
         echo "错误: 找不到镜像 $IMG，且不存在生成器 $MKMINIX" >&2
         exit 1

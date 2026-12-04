@@ -17,7 +17,6 @@ authors = ["netsalmon"]
 [workspace.dependencies]
 # Internal crates
 goethite-abi = { path = "crates/abi" }
-goethite-async-runtime = { path = "crates/async-runtime" }
 goethite-bitmap = { path = "crates/bitmap" }
 goethite-config = { path = "crates/config" }
 goethite-console = { path = "crates/console" }

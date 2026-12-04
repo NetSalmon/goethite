@@ -32,7 +32,7 @@
 //! GOETHITE_TEST_SUMMARY passed=12 failed=0 ignored=0
 //! ```
 //!
-//! `xtask`（`cargo xtest qemu`）通过该行与 QEMU 的退出码判断测试是否通过。
+//! QEMU 测试由 `goethite-test-kernel` 执行，并根据该汇总行与进程退出码判断结果。
 
 use core::{
     fmt::{self, Write as _},
