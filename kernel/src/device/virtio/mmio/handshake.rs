@@ -9,7 +9,7 @@ use goethite_riscv64::addr::PhysicalAddr;
 
 use crate::device::{
     DeviceError,
-    virtio_mmio::{DeviceStatus, VirtQueueConfig, queue::VirtQueue},
+    virtio::mmio::{DeviceStatus, VirtQueueConfig, queue::VirtQueue},
 };
 
 /// 单个队列的配置：索引与期望大小。

@@ -9,9 +9,12 @@ use goethite_riscv64::{addr::PhysicalAddr, registers::csr::Sie, sbi, trap::Inter
 use crate::{
     FDT_ADDR,
     device::{
-        desc::DEVICE_DESCRIPTOR_MANAGER, driver, ns16550a::Ns16550aDriver, plic,
-        ramfb::RamfbDriver, virtio_blk::VirtioBlockDriver, virtio_net::VirtioNetDriver,
-        virtio_rng::VirtioRngDriver,
+        desc::DEVICE_DESCRIPTOR_MANAGER,
+        driver,
+        ns16550a::Ns16550aDriver,
+        plic,
+        ramfb::RamfbDriver,
+        virtio::{blk::VirtioBlockDriver, net::VirtioNetDriver, rng::VirtioRngDriver},
     },
     error::{KernelError, KernelResult},
     mm::{

@@ -26,7 +26,7 @@ use crate::{
         desc::DeviceDescriptor,
         driver::Driver,
         preset,
-        virtio_mmio::{
+        virtio::mmio::{
             DeviceType, VirtQueueConfig, VirtioDevice, is_device,
             queue::{DescriptorFlags, VirtQueue, VirtQueueDescriptor},
         },

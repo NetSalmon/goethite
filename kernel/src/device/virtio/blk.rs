@@ -1,6 +1,6 @@
 //! virtio-blk 块设备驱动。
 //!
-//! 基于 virtio-mmio 传输层（见 [`crate::device::virtio_mmio`]）完成设备探测、
+//! 基于 virtio-mmio 传输层（见 [`crate::device::virtio::mmio`]）完成设备探测、
 //! 特征协商与队列配置，并通过 [`Device`] 的 `read_at` / `write_at` 提供按扇区
 //! 寻址的读写。探测、握手与队列收发原语复用 [`VirtioDevice`] 通用抽象，本文件
 //! 只描述 blk 特有的请求格式。
@@ -19,7 +19,7 @@ use crate::device::{
     desc::DeviceDescriptor,
     driver::Driver,
     preset,
-    virtio_mmio::{
+    virtio::mmio::{
         DeviceType, VirtioDevice, is_device,
         queue::{DescriptorFlags, VirtQueue, VirtQueueDescriptor},
     },

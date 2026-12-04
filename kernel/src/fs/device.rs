@@ -21,24 +21,13 @@ use goethite_fs::{
     },
 };
 
-use crate::device::{
-    DEVICE_MANAGER, DeviceError, DeviceNode, FileMode as DevMode, FileType as DevFileType,
-    desc::DeviceId,
-};
+use crate::device::{DEVICE_MANAGER, DeviceError, DeviceNode, desc::DeviceId};
 
 /// devfs 根目录固定 inode 号；设备节点 inode 号从 `2` 起按 `DeviceId` 映射。
 const ROOT_INODE_ID: u64 = 1;
 
 fn device_inode_id(id: DeviceId) -> u64 {
     (*id) as u64 + 2
-}
-
-fn convert_mode(mode: DevMode) -> FileMode {
-    FileMode::from(*mode)
-}
-
-fn convert_file_type(ft: DevFileType) -> FileType {
-    FileType::from(ft.0)
 }
 
 fn root_mode() -> FileMode {
@@ -121,7 +110,7 @@ impl FileSystem for DeviceFs {
             return Err(FsError::AlreadyExists);
         }
 
-        let mode = convert_mode(node.mode);
+        let mode = node.mode;
         let ino = device_inode_id(node.id);
         let node_name = node.name.clone();
         let ops: Arc<dyn FileOps> = Arc::new(DeviceFileOps { node, flags });
@@ -146,7 +135,7 @@ impl FileSystem for DeviceFs {
         Ok(Stat {
             device_id: 0,
             inode_id: device_inode_id(node.id),
-            mode: convert_mode(node.mode),
+            mode: node.mode,
             size: 0,
             link_count: 1,
             modified_time: 0,
@@ -207,7 +196,7 @@ impl DeviceDirOps {
             .map(|node| DirEntry {
                 inode_id: device_inode_id(node.id),
                 name: node.name.clone(),
-                file_type: convert_file_type(node.mode.file_type()),
+                file_type: node.mode.file_type(),
             })
             .collect();
         Self {
@@ -249,7 +238,7 @@ impl FileOps for DeviceFileOps {
         if !self.flags.can_read() {
             return Err(FsError::PermissionDenied);
         }
-        if self.node.mode.file_type() == DevFileType::BLOCK {
+        if self.node.mode.file_type() == FileType::BLOCK {
             return read_block_bytes(&self.node, offset, buf);
         }
         self.node.device.read(buf).map_err(map_device_error)
@@ -259,14 +248,14 @@ impl FileOps for DeviceFileOps {
         if !self.flags.can_write() {
             return Err(FsError::PermissionDenied);
         }
-        if self.node.mode.file_type() == DevFileType::BLOCK {
+        if self.node.mode.file_type() == FileType::BLOCK {
             return write_block_bytes(&self.node, offset, buf);
         }
         self.node.device.write(buf).map_err(map_device_error)
     }
 
     fn seek(&self, current: u64, offset: i64, whence: Whence) -> FsResult<i64> {
-        if self.node.mode.file_type() != DevFileType::BLOCK {
+        if self.node.mode.file_type() != FileType::BLOCK {
             return Err(FsError::Unsupported);
         }
         let base = match whence {

@@ -11,8 +11,8 @@
 //! - [`FileType`] / [`FileMode`]：UNIX `st_mode` 的文件类型与权限位（供文件系统复用）；
 //! - [`desc`]：从设备树（FDT）解析设备描述并建立索引；
 //! - [`driver`]：设备驱动注册表与设备-驱动双向匹配；
-//! - 具体驱动：`ns16550a`（UART）、`virtio_mmio`（传输层）、`virtio_blk`、
-//!   `virtio_rng`、`virtio_net`（QEMU virtio-mmio 网卡）、`fw_cfg`（QEMU
+//! - 具体驱动：`ns16550a`（UART）、`virtio::mmio`（传输层）、`virtio::blk`、
+//!   `virtio::rng`、`virtio::net`（QEMU virtio-mmio 网卡）、`fw_cfg`（QEMU
 //!   firmware config）、`ramfb`（QEMU 显示）；
 //! - 平台辅助：`plic`（外部中断控制器）、`reboot`（平台复位）。
 
@@ -24,10 +24,7 @@ pub mod ns16550a;
 pub mod plic;
 pub mod ramfb;
 pub mod reboot;
-pub mod virtio_blk;
-pub mod virtio_mmio;
-pub mod virtio_net;
-pub mod virtio_rng;
+pub mod virtio;
 
 use alloc::{
     collections::{BTreeMap, BTreeSet},
@@ -40,8 +37,9 @@ use core::ops::Range;
 use desc::{DeviceDescriptor, DeviceId};
 use driver::Driver;
 use goethite_config::DEVICE_ID_MINOR_BITS;
+pub use goethite_fs::types::{FileMode, FileType};
 use goethite_id_alloc::IdAlloc;
-use goethite_macros::{bits, lazy, numeric};
+use goethite_macros::lazy;
 use goethite_riscv64::addr::{PhysicalAddr, VirtualAddr};
 
 /// 设备操作可能出现的错误。
@@ -102,56 +100,6 @@ pub trait Device: Send + Sync {
     /// 把 `buf` 的数据写入设备第 `sector` 个扇区处，返回实际写入的扇区数。
     fn write_at(&self, sector: usize, buf: &[u8]) -> DeviceResult {
         Err(DeviceError::Unsupported)
-    }
-}
-
-// 文件类型（mode 高 4 位，bits 15..12 的取值），与 POSIX `S_IF*` 一致。
-numeric! {
-    pub enum FileType : u16 {
-        FIFO = 0o1,      // 命名管道  S_IFIFO
-        CHAR = 0o2,      // 字符设备  S_IFCHR
-        DIRECTORY = 0o4, // 目录      S_IFDIR
-        BLOCK = 0o6,     // 块设备    S_IFBLK
-        REGULAR = 0o10,  // 普通文件  S_IFREG
-        SYMLINK = 0o12,  // 符号链接  S_IFLNK
-        SOCKET = 0o14,   // 套接字    S_IFSOCK
-    }
-}
-
-// 文件 mode 位，布局与 Unix `st_mode` 一致：
-//
-// ```text
-// 15..12      11      10     9    8 7 6   5 4 3   2 1 0
-// 文件类型  setuid setgid sticky  属主    属组    其他
-//                                rwx     rwx     rwx
-// ```
-bits! {
-    pub type FileMode : u16 {
-        // 文件类型位（bits 15..12），取值见下方 `FileType` 枚举。
-        file_type: FileType : 12 => 15,
-
-        // 特殊权限位。
-        setuid: 11,
-        setgid: 10,
-        sticky: 9,
-
-        // 属主（owner）rwx 权限位。
-        user_execute: 6,
-        user_write: 7,
-        user_read: 8,
-        user: 6 => 8,
-
-        // 属组（group）rwx 权限位。
-        group_execute: 3,
-        group_write: 4,
-        group_read: 5,
-        group: 3 => 5,
-
-        // 其他用户（other）rwx 权限位。
-        other_execute: 0,
-        other_write: 1,
-        other_read: 2,
-        other: 0 => 2,
     }
 }
 

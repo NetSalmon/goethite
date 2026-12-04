@@ -21,7 +21,7 @@ use goethite_fs::{
     device::{BlockDevice, IoError, IoResult},
     error::{FsError, FsResult},
     path::Path,
-    types::FileMode,
+    types::{FileMode, FileType},
     vfs::{AnonDeviceAllocator, File, FileSystem, MountFlags, OpenFlags, Stat, Vfs},
 };
 use goethite_minix::{MinixFs, MinixVfs};
@@ -29,7 +29,7 @@ use goethite_sync::RwLock;
 use goethite_tmpfs::TmpFs;
 
 use crate::{
-    device::{DEVICE_MANAGER, DeviceNode, FileType, desc::DeviceId},
+    device::{DEVICE_MANAGER, DeviceNode, desc::DeviceId},
     error::{KernelError, KernelResult},
 };
 

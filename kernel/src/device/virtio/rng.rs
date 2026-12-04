@@ -1,6 +1,6 @@
 //! virtio-rng 熵源设备驱动。
 //!
-//! 基于 virtio-mmio 传输层（见 [`crate::device::virtio_mmio`]）完成设备探测、
+//! 基于 virtio-mmio 传输层（见 [`crate::device::virtio::mmio`]）完成设备探测、
 //! 特征协商与队列配置，并通过 [`Device::read`] 提供真随机字节。
 //!
 //! 协议：virtio-rng 只有一个 virtqueue（索引 0），请求就是一个可写缓冲区——
@@ -14,7 +14,7 @@ use crate::device::{
     desc::DeviceDescriptor,
     driver::Driver,
     preset,
-    virtio_mmio::{
+    virtio::mmio::{
         DeviceType, VirtioDevice, is_device,
         queue::{DescriptorFlags, VirtQueue, VirtQueueDescriptor},
     },
