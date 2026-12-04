@@ -1,10 +1,40 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none" role="img" aria-labelledby="goethite-logo-title">
-  <title id="goethite-logo-title">Goethite</title>
-  <style>
-    polygon { fill: #1f2328; }
-    @media (prefers-color-scheme: dark) {
-      polygon { fill: #f0f6fc; }
-    }
-  </style>
-  <polygon points="28,20 52,52 52,20 76,52 76,20 100,52 100,108 76,76 76,108 52,76 52,108 28,76"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 128" fill="none" role="img"
+     aria-labelledby="goethite-wordmark-title">
+    <title id="goethite-wordmark-title">Goethite</title>
+    <style>
+        .mark, .wordmark { fill: #1f2328; }
+        @media (prefers-color-scheme: dark) {
+        .mark, .wordmark { fill: #f0f6fc; }
+        }
+    </style>
+
+
+    <polygon class="mark" points="28,20 52,52 52,20 76,52 76,20 100,52 100,108 76,76 76,108 52,76 52,108 28,76"/>
+
+
+    <g class="wordmark" fill-rule="evenodd">
+
+        <path d="M 191.4 44.2 A 33 33 0 1 0 198 64 L 198 60 L 165 60 L 171.75 69 L 187.45 69 A 23 23 0 1 1 183.4 50.2 Z"/>
+
+
+        <path d="M 232 47 A 25 25 0 1 0 232 97 A 25 25 0 1 0 232 47 Z M 232 56.5 A 15.5 15.5 0 1 1 232 87.5 A 15.5 15.5 0 1 1 232 56.5 Z"/>
+
+
+        <path d="M 315.68 76 L 276 76 A 15.5 15.5 0 0 0 303.4 81.3 L 311 87 A 25 25 0 1 1 315.68 76 Z M 276 68 A 15.5 15.5 0 0 1 306 68 L 276 68 Z"/>
+
+
+        <path d="M 331 31 L 340.5 38 L 340.5 48 L 352 48 L 352 56 L 340.5 56 L 340.5 82 A 5.5 6 0 0 0 346 88 L 353 88 L 353 97 L 346 97 A 15 15 0 0 1 331 82 L 331 56 L 322 56 L 322 48 L 331 48 Z"/>
+
+
+        <path d="M 364 31 L 373.5 38 L 373.5 52.67 A 21.5 20 0 0 1 410 67 L 410 96 L 400.5 96 L 400.5 67 A 13.5 11 0 0 0 373.5 67 L 373.5 96 L 364 96 Z"/>
+
+
+        <path d="M 423 48 L 432.5 55 L 432.5 96 L 423 96 Z M 423 28 L 432.5 35 L 432.5 45 L 423 38 Z"/>
+
+
+        <path d="M 451 31 L 460.5 38 L 460.5 48 L 472 48 L 472 56 L 460.5 56 L 460.5 82 A 5.5 6 0 0 0 466 88 L 473 88 L 473 97 L 466 97 A 15 15 0 0 1 451 82 L 451 56 L 442 56 L 442 48 L 451 48 Z"/>
+
+
+        <path d="M 530.68 76 L 491 76 A 15.5 15.5 0 0 0 518.4 81.3 L 526 87 A 25 25 0 1 1 530.68 76 Z M 491 68 A 15.5 15.5 0 0 1 521 68 L 491 68 Z"/>
+    </g>
 </svg>
