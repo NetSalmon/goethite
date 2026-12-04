@@ -15,11 +15,11 @@
 use alloc::{sync::Arc, vec::Vec};
 use core::ptr;
 
-use goethite_abi::{PosixErrno, SyscallResult};
+use goethite_abi::{Errno, SyscallResult};
 pub use goethite_abi::{SharedMemoryAttachFlags, SharedMemoryStat};
 use goethite_config::{PAGE_SIZE, align_up};
 use goethite_dashmap::{DashMap, Entry};
-use goethite_id_alloc::IdAlloc;
+use goethite_id_alloc::IdAllocator;
 use goethite_macros::{Id, lazy};
 use goethite_riscv64::registers::csr::Time;
 use goethite_sync::SpinLock;
@@ -112,7 +112,7 @@ impl SharedMemorySegment {
         now: u64,
     ) -> SyscallResult<Self> {
         if !(MIN_SEGMENT_SIZE..=MAX_SEGMENT_SIZE).contains(&size) {
-            return Err(PosixErrno::EINVAL);
+            return Err(Errno::EINVAL);
         }
 
         let aligned_size = align_up(size, PAGE_SIZE);
@@ -120,7 +120,7 @@ impl SharedMemorySegment {
         let mut pages = Vec::with_capacity(page_count);
 
         for _ in 0..page_count {
-            let region = Region::try_new(0).ok_or(PosixErrno::ENOMEM)?;
+            let region = Region::try_new(0).ok_or(Errno::ENOMEM)?;
             // SAFETY: 刚从伙伴系统分配的独占 4 KiB 物理页，清零以避免泄漏旧内核/进程数据。
             unsafe {
                 ptr::write_bytes(region.as_mut_ptr::<u8>(), 0, PAGE_SIZE);
@@ -241,7 +241,7 @@ impl SharedMemorySegment {
 
 /// 全局共享内存段注册表，统一管理 ID 分配、键映射与段实例。
 pub struct SharedMemoryTable {
-    id_alloc: SpinLock<IdAlloc<SharedMemoryId>>,
+    id_alloc: SpinLock<IdAllocator<SharedMemoryId>>,
     key_map: DashMap<usize, SharedMemoryId>,
     segments: DashMap<SharedMemoryId, SharedMemorySegment>,
 }
@@ -249,8 +249,9 @@ pub struct SharedMemoryTable {
 impl SharedMemoryTable {
     /// 创建空共享内存注册表，ID 分配范围为 `[0, MAX_SHARED_SEGMENTS)`。
     pub fn new() -> Self {
-        let id_alloc = IdAlloc::from_range(SharedMemoryId(0)..SharedMemoryId(MAX_SHARED_SEGMENTS))
-            .expect("shared memory id range must be valid");
+        let id_alloc =
+            IdAllocator::from_range(SharedMemoryId(0)..SharedMemoryId(MAX_SHARED_SEGMENTS))
+                .expect("shared memory id range must be valid");
         Self {
             id_alloc: SpinLock::new(id_alloc),
             key_map: DashMap::new(),
@@ -299,9 +300,9 @@ impl SharedMemoryTable {
 
         if key == IPC_PRIVATE {
             if !(MIN_SEGMENT_SIZE..=MAX_SEGMENT_SIZE).contains(&size) {
-                return Err(PosixErrno::EINVAL);
+                return Err(Errno::EINVAL);
             }
-            let id = self.id_alloc.lock().alloc().ok_or(PosixErrno::ENOSPC)?;
+            let id = self.id_alloc.lock().alloc().ok_or(Errno::ENOSPC)?;
             let segment =
                 match SharedMemorySegment::try_new(IPC_PRIVATE, size, cred, mode, pid, now) {
                     Ok(seg) => seg,
@@ -317,27 +318,27 @@ impl SharedMemoryTable {
         match self.key_map.entry(key) {
             Entry::Occupied(occ) => {
                 if flags.create() && flags.exclusive() {
-                    return Err(PosixErrno::EEXIST);
+                    return Err(Errno::EEXIST);
                 }
                 let id = *occ.get();
                 drop(occ);
-                let segment = self.segments.get(&id).ok_or(PosixErrno::ENOENT)?;
+                let segment = self.segments.get(&id).ok_or(Errno::ENOENT)?;
                 if size > segment.size() {
-                    return Err(PosixErrno::EINVAL);
+                    return Err(Errno::EINVAL);
                 }
                 if !segment.meta.permissions.check_mode(cred, mode) {
-                    return Err(PosixErrno::EACCES);
+                    return Err(Errno::EACCES);
                 }
                 Ok(id)
             }
             Entry::Vacant(vac) => {
                 if !flags.create() {
-                    return Err(PosixErrno::ENOENT);
+                    return Err(Errno::ENOENT);
                 }
                 if !(MIN_SEGMENT_SIZE..=MAX_SEGMENT_SIZE).contains(&size) {
-                    return Err(PosixErrno::EINVAL);
+                    return Err(Errno::EINVAL);
                 }
-                let id = self.id_alloc.lock().alloc().ok_or(PosixErrno::ENOSPC)?;
+                let id = self.id_alloc.lock().alloc().ok_or(Errno::ENOSPC)?;
                 let segment = match SharedMemorySegment::try_new(key, size, cred, mode, pid, now) {
                     Ok(seg) => seg,
                     Err(err) => {
@@ -363,14 +364,14 @@ impl SharedMemoryTable {
         pid: usize,
         now: u64,
     ) -> SyscallResult<Vec<Arc<Region>>> {
-        let mut segment = self.segments.get_mut(&id).ok_or(PosixErrno::EINVAL)?;
+        let mut segment = self.segments.get_mut(&id).ok_or(Errno::EINVAL)?;
         let allowed = if flags.read_only() {
             segment.meta.permissions.can_read(cred)
         } else {
             segment.meta.permissions.can_read(cred) && segment.meta.permissions.can_write(cred)
         };
         if !allowed {
-            return Err(PosixErrno::EACCES);
+            return Err(Errno::EACCES);
         }
 
         let pages = segment.pages.clone();
@@ -418,9 +419,9 @@ impl SharedMemoryTable {
         buf: &mut [u8],
         cred: &Credential,
     ) -> SyscallResult<usize> {
-        let segment = self.segments.get(&id).ok_or(PosixErrno::EINVAL)?;
+        let segment = self.segments.get(&id).ok_or(Errno::EINVAL)?;
         if !segment.meta.permissions.can_read(cred) {
-            return Err(PosixErrno::EACCES);
+            return Err(Errno::EACCES);
         }
         Ok(segment.read_at(offset, buf))
     }
@@ -434,18 +435,18 @@ impl SharedMemoryTable {
         cred: &Credential,
         now: u64,
     ) -> SyscallResult<usize> {
-        let mut segment = self.segments.get_mut(&id).ok_or(PosixErrno::EINVAL)?;
+        let mut segment = self.segments.get_mut(&id).ok_or(Errno::EINVAL)?;
         if !segment.meta.permissions.can_write(cred) {
-            return Err(PosixErrno::EACCES);
+            return Err(Errno::EACCES);
         }
         Ok(segment.write_at(offset, buf, now))
     }
 
     /// 将指定共享内存段清零（供 VFS `shmfs` 的 `O_TRUNC` 使用）。
     pub fn zero_all(&self, id: SharedMemoryId, cred: &Credential, now: u64) -> SyscallResult<()> {
-        let mut segment = self.segments.get_mut(&id).ok_or(PosixErrno::EINVAL)?;
+        let mut segment = self.segments.get_mut(&id).ok_or(Errno::EINVAL)?;
         if !segment.meta.permissions.can_write(cred) {
-            return Err(PosixErrno::EACCES);
+            return Err(Errno::EACCES);
         }
         segment.zero_all(now);
         Ok(())
@@ -466,16 +467,16 @@ impl SharedMemoryTable {
     ) -> SyscallResult<Option<SharedMemoryStat>> {
         match cmd {
             SharedMemoryCommand::Stat => {
-                let segment = self.segments.get(&id).ok_or(PosixErrno::EINVAL)?;
+                let segment = self.segments.get(&id).ok_or(Errno::EINVAL)?;
                 if !segment.meta.permissions.can_read(cred) {
-                    return Err(PosixErrno::EACCES);
+                    return Err(Errno::EACCES);
                 }
                 Ok(Some(segment.stat()))
             }
             SharedMemoryCommand::Set(attr) => {
-                let mut segment = self.segments.get_mut(&id).ok_or(PosixErrno::EINVAL)?;
+                let mut segment = self.segments.get_mut(&id).ok_or(Errno::EINVAL)?;
                 if !segment.meta.permissions.can_admin(cred) {
-                    return Err(PosixErrno::EPERM);
+                    return Err(Errno::EPERM);
                 }
                 segment.meta.permissions.uid = attr.uid.0;
                 segment.meta.permissions.gid = attr.gid.0;
@@ -485,10 +486,10 @@ impl SharedMemoryTable {
             }
             SharedMemoryCommand::Remove => {
                 let (key_to_remove, should_dealloc) = match self.segments.entry(id) {
-                    Entry::Vacant(_) => return Err(PosixErrno::EINVAL),
+                    Entry::Vacant(_) => return Err(Errno::EINVAL),
                     Entry::Occupied(mut occ) => {
                         if !occ.get().meta.permissions.can_admin(cred) {
-                            return Err(PosixErrno::EPERM);
+                            return Err(Errno::EPERM);
                         }
                         let seg = occ.get_mut();
                         let old_key = seg.meta.permissions.key;
@@ -551,10 +552,10 @@ pub fn attach_segment(
     addr: Option<usize>,
     flags: SharedMemoryAttachFlags,
 ) -> SyscallResult<usize> {
-    let tid = (*CURRENT_TASK.current()).ok_or(PosixErrno::ESRCH)?;
+    let tid = (*CURRENT_TASK.current()).ok_or(Errno::ESRCH)?;
     let (cred, pid, vm) = {
         let sched = SCHEDULER.lock();
-        let task = sched.task(tid).ok_or(PosixErrno::ESRCH)?;
+        let task = sched.task(tid).ok_or(Errno::ESRCH)?;
         (
             task.credential,
             task.task_group_id.0,
@@ -582,10 +583,10 @@ pub fn attach_segment(
 
 /// 将起始虚拟地址为 `addr` 的共享内存段从当前进程地址空间分离（对应 `shmdt(2)`）。
 pub fn detach_segment(addr: usize) -> SyscallResult<()> {
-    let tid = (*CURRENT_TASK.current()).ok_or(PosixErrno::ESRCH)?;
+    let tid = (*CURRENT_TASK.current()).ok_or(Errno::ESRCH)?;
     let (pid, vm) = {
         let sched = SCHEDULER.lock();
-        let task = sched.task(tid).ok_or(PosixErrno::ESRCH)?;
+        let task = sched.task(tid).ok_or(Errno::ESRCH)?;
         (task.task_group_id.0, Arc::clone(&task.memory_set))
     };
 

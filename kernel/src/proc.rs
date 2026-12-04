@@ -9,7 +9,7 @@ use credential::Credential;
 use goethite_abi::WaitTarget;
 use goethite_config::MAX_CPUS;
 use goethite_dashmap::DashMap;
-use goethite_id_alloc::{Id, IdAlloc};
+use goethite_id_alloc::{Id, IdAllocator};
 use goethite_macros::lazy;
 use goethite_riscv64::registers::Registers;
 use goethite_sync::{PerCpu, SpinLock};
@@ -170,7 +170,7 @@ pub struct Task {
     pub files: Arc<SpinLock<Vec<Option<FileDescriptor>>>>,
 
     pub priority: u8,
-    /// 本任务的内核栈；`Stack` 的克隆通过 `RefHandle` 共享同一段栈内存。
+    /// 本任务的内核栈；`Stack` 的克隆通过 `PageArc` 共享同一段栈内存。
     pub stack: Stack,
     pub context: Context,
 
@@ -240,15 +240,15 @@ const TASK_ID_MINOR_BITS: usize = 5;
 
 /// tgid / tid 两级分配器（值域 `[0, goethite_config::TID_MAX)`）：
 ///
-/// - [`alloc_major`](IdAlloc::alloc_major) 预留一个 `2^TASK_ID_MINOR_BITS` 对齐块，
+/// - [`alloc_major`](IdAllocator::alloc_major) 预留一个 `2^TASK_ID_MINOR_BITS` 对齐块，
 ///   得到一个 **tgid**；
-/// - [`alloc_minor`](IdAlloc::alloc_minor) 在该 tgid 块内分配一个 **tid**。
+/// - [`alloc_minor`](IdAllocator::alloc_minor) 在该 tgid 块内分配一个 **tid**。
 ///
 /// 这与经典 pid 模型的「进程（tgid）→ 线程（tid）」两级结构一致，也是
 /// `goethite-id-alloc` 两级分配设计的典型用法。
 #[lazy(spin)]
-static TASK_ID_ALLOC: IdAlloc<TaskGroupId, TASK_ID_MINOR_BITS> =
-    IdAlloc::from_range(TaskGroupId::MIN..TaskGroupId(goethite_config::TID_MAX))
+static TASK_ID_ALLOC: IdAllocator<TaskGroupId, TASK_ID_MINOR_BITS> =
+    IdAllocator::from_range(TaskGroupId::MIN..TaskGroupId(goethite_config::TID_MAX))
         .expect("task id range must be aligned to 2^TASK_ID_MINOR_BITS");
 
 /// 分配一个新的进程（tgid）。

@@ -9,7 +9,7 @@ use goethite_riscv64::addr::PhysicalAddr;
 
 use crate::device::{
     DeviceError,
-    virtio::mmio::{DeviceStatus, VirtQueueConfig, queue::VirtQueue},
+    virtio::mmio::{DeviceStatus, VirtioMmio, queue::VirtQueue},
 };
 
 /// 单个队列的配置：索引与期望大小。
@@ -20,21 +20,21 @@ pub struct QueueConfig {
 
 #[must_use]
 pub struct HandshakeBegin<'a> {
-    config: &'a mut VirtQueueConfig,
+    config: &'a mut VirtioMmio,
 }
 
 #[must_use]
 pub struct FeaturesNegotiated<'a> {
-    config: &'a mut VirtQueueConfig,
+    config: &'a mut VirtioMmio,
 }
 
 #[must_use]
 pub struct QueuesReady<'a> {
-    config: &'a mut VirtQueueConfig,
+    config: &'a mut VirtioMmio,
     queues: Vec<VirtQueue>,
 }
 
-impl VirtQueueConfig {
+impl VirtioMmio {
     /// 复位设备并依次置位 ACKNOWLEDGE / DRIVER，进入特性协商阶段。
     pub fn handshake(&mut self) -> HandshakeBegin<'_> {
         let mut status: DeviceStatus = 0.into();
@@ -89,9 +89,7 @@ impl<'a> HandshakeBegin<'a> {
         Self::commit_features(self.config)
     }
 
-    fn commit_features(
-        config: &mut VirtQueueConfig,
-    ) -> Result<FeaturesNegotiated<'_>, DeviceError> {
+    fn commit_features(config: &mut VirtioMmio) -> Result<FeaturesNegotiated<'_>, DeviceError> {
         let mut status: DeviceStatus = config.status().into();
         status.set_features_ok(true);
         config.write_status(status.into());

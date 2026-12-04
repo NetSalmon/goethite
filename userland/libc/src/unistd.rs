@@ -1,7 +1,7 @@
 //! POSIX `<unistd.h>` / `<fcntl.h>` / `<sys/wait.h>` 系统调用转换层。
 //!
 //! 将 C 风格参数（NUL 结尾字符串、`char *const argv[]`、`"KEY=VALUE"` `char *const envp[]`）
-//! 转换为 goethite 原生切片 ABI，并将 `PosixErrno` 转换为 `-1` + `errno`。
+//! 转换为 goethite 原生切片 ABI，并将 `Errno` 转换为 `-1` + `errno`。
 
 #![cfg(target_arch = "riscv64")]
 
@@ -11,7 +11,7 @@ use core::{
     slice, str,
 };
 
-use goethite_abi::{PosixErrno, SyscallOps, SyscallResult};
+use goethite_abi::{Errno, SyscallOps, SyscallResult};
 use goethite_syscall::Syscalls;
 
 use crate::{
@@ -42,19 +42,19 @@ fn convert_isize(res: SyscallResult<usize>) -> isize {
     }
 }
 
-unsafe fn cstr_to_str<'a>(s: *const c_char) -> Result<&'a str, PosixErrno> {
+unsafe fn cstr_to_str<'a>(s: *const c_char) -> Result<&'a str, Errno> {
     if s.is_null() {
-        return Err(PosixErrno::EFAULT);
+        return Err(Errno::EFAULT);
     }
     let len = unsafe { strlen(s) };
     let bytes = unsafe { slice::from_raw_parts(s as *const u8, len) };
-    str::from_utf8(bytes).map_err(|_| PosixErrno::EINVAL)
+    str::from_utf8(bytes).map_err(|_| Errno::EINVAL)
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn open(path: *const c_char, flags: c_int, mode: c_uint) -> c_int {
     let Ok(path_str) = (unsafe { cstr_to_str(path) }) else {
-        set_errno(PosixErrno::EINVAL.0 as c_int);
+        set_errno(Errno::EINVAL.0 as c_int);
         return -1;
     };
     convert_i32(Syscalls::open(path_str, flags as u32, mode as u16))
@@ -63,7 +63,7 @@ pub unsafe extern "C" fn open(path: *const c_char, flags: c_int, mode: c_uint) -
 #[unsafe(no_mangle)]
 pub extern "C" fn close(fd: c_int) -> c_int {
     if fd < 0 {
-        set_errno(PosixErrno::EBADF.0 as c_int);
+        set_errno(Errno::EBADF.0 as c_int);
         return -1;
     }
     match Syscalls::close(fd as usize) {
@@ -78,11 +78,11 @@ pub extern "C" fn close(fd: c_int) -> c_int {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn read(fd: c_int, buf: *mut c_void, count: usize) -> isize {
     if fd < 0 {
-        set_errno(PosixErrno::EBADF.0 as c_int);
+        set_errno(Errno::EBADF.0 as c_int);
         return -1;
     }
     if buf.is_null() && count != 0 {
-        set_errno(PosixErrno::EFAULT.0 as c_int);
+        set_errno(Errno::EFAULT.0 as c_int);
         return -1;
     }
     let dst = unsafe { slice::from_raw_parts_mut(buf as *mut u8, count) };
@@ -92,11 +92,11 @@ pub unsafe extern "C" fn read(fd: c_int, buf: *mut c_void, count: usize) -> isiz
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn write(fd: c_int, buf: *const c_void, count: usize) -> isize {
     if fd < 0 {
-        set_errno(PosixErrno::EBADF.0 as c_int);
+        set_errno(Errno::EBADF.0 as c_int);
         return -1;
     }
     if buf.is_null() && count != 0 {
-        set_errno(PosixErrno::EFAULT.0 as c_int);
+        set_errno(Errno::EFAULT.0 as c_int);
         return -1;
     }
     let src = unsafe { slice::from_raw_parts(buf as *const u8, count) };
@@ -135,7 +135,7 @@ pub unsafe extern "C" fn execve(
     let args_buf = if argc > 0 {
         let p = unsafe { malloc(argc * size_of::<&str>()) as *mut &str };
         if p.is_null() {
-            set_errno(PosixErrno::ENOMEM.0 as c_int);
+            set_errno(Errno::ENOMEM.0 as c_int);
             return -1;
         }
         for i in 0..argc {
@@ -169,7 +169,7 @@ pub unsafe extern "C" fn execve(
             if !args_buf.is_null() {
                 unsafe { free(args_buf as *mut c_void) };
             }
-            set_errno(PosixErrno::ENOMEM.0 as c_int);
+            set_errno(Errno::ENOMEM.0 as c_int);
             return -1;
         }
         for i in 0..env_cap {
@@ -360,7 +360,7 @@ pub unsafe extern "C" fn getresuid(
     suid: *mut c_uint,
 ) -> c_int {
     if ruid.is_null() || euid.is_null() || suid.is_null() {
-        set_errno(PosixErrno::EFAULT.0 as c_int);
+        set_errno(Errno::EFAULT.0 as c_int);
         return -1;
     }
     match Syscalls::res_uid() {
@@ -386,7 +386,7 @@ pub unsafe extern "C" fn getresgid(
     sgid: *mut c_uint,
 ) -> c_int {
     if rgid.is_null() || egid.is_null() || sgid.is_null() {
-        set_errno(PosixErrno::EFAULT.0 as c_int);
+        set_errno(Errno::EFAULT.0 as c_int);
         return -1;
     }
     match Syscalls::res_gid() {

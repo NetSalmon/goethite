@@ -36,7 +36,7 @@ pub(super) fn message_queue_ctl(
 ) -> SyscallResult<()> {
     match cmd {
         IpcControlCommand::STAT => {
-            let ds = buf.ok_or(PosixErrno::EFAULT)?;
+            let ds = buf.ok_or(Errno::EFAULT)?;
             if let Some(stat) =
                 crate::ipc::message::control_queue(MessageId(msqid), MessageQueueCommand::Stat)?
             {
@@ -45,7 +45,7 @@ pub(super) fn message_queue_ctl(
             Ok(())
         }
         IpcControlCommand::SET => {
-            let ds = buf.ok_or(PosixErrno::EFAULT)?;
+            let ds = buf.ok_or(Errno::EFAULT)?;
             let attr = MessageQueueAttrs::from(&*ds);
             crate::ipc::message::control_queue(MessageId(msqid), MessageQueueCommand::Set(attr))?;
             Ok(())
@@ -54,7 +54,7 @@ pub(super) fn message_queue_ctl(
             crate::ipc::message::control_queue(MessageId(msqid), MessageQueueCommand::Remove)?;
             Ok(())
         }
-        _ => Err(PosixErrno::EINVAL),
+        _ => Err(Errno::EINVAL),
     }
 }
 
@@ -81,7 +81,7 @@ pub(super) fn shared_memory_ctl(
 ) -> SyscallResult<()> {
     match cmd {
         IpcControlCommand::STAT => {
-            let ds = buf.ok_or(PosixErrno::EFAULT)?;
+            let ds = buf.ok_or(Errno::EFAULT)?;
             if let Some(stat) = crate::ipc::shared_memory::control_segment(
                 SharedMemoryId(shm_id),
                 SharedMemoryCommand::Stat,
@@ -91,7 +91,7 @@ pub(super) fn shared_memory_ctl(
             Ok(())
         }
         IpcControlCommand::SET => {
-            let ds = buf.ok_or(PosixErrno::EFAULT)?;
+            let ds = buf.ok_or(Errno::EFAULT)?;
             let attr = SharedMemoryAttrs::from(&*ds);
             crate::ipc::shared_memory::control_segment(
                 SharedMemoryId(shm_id),
@@ -106,6 +106,6 @@ pub(super) fn shared_memory_ctl(
             )?;
             Ok(())
         }
-        _ => Err(PosixErrno::EINVAL),
+        _ => Err(Errno::EINVAL),
     }
 }

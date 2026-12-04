@@ -5,7 +5,7 @@
 //!
 //! 本 crate 只刻画「即将落地的系统调用接口的形状」，不包含具体实现：
 //!
-//! - [`PosixErrno`]：以 Linux/POSIX 惯例为蓝本的错误码包装类型。由 `numeric!` 宏生成的
+//! - [`Errno`]：以 Linux/POSIX 惯例为蓝本的错误码包装类型。由 `numeric!` 宏生成的
 //!   `#[repr(transparent)]` 新类型，底层为 [`i64`]；数值 `0` 表示成功、非 `0`（取负）
 //!   表示错误（如 `-EINVAL`、`-ENOENT`）。当前大括号内尚未声明具体常量。
 //! - [`Syscall`]：用 Rust 类型安全地描述各底层 syscall 的入参与语义，便于将来
@@ -15,7 +15,7 @@
 use goethite_macros::{bits, numeric};
 
 numeric! {
-    pub enum PosixErrno : i64 {
+    pub enum Errno : i64 {
         EPERM = 1,          // Operation not permitted
         ENOENT = 2,         // No such file or directory
         ESRCH = 3,          // No such process
@@ -153,7 +153,7 @@ numeric! {
     }
 }
 
-pub type SyscallResult<T> = Result<T, PosixErrno>;
+pub type SyscallResult<T> = Result<T, Errno>;
 pub type Fd = usize;
 
 bits! {
@@ -197,7 +197,7 @@ pub trait SyscallOps {
     ///
     /// 按路径、打开标志与权限模式打开文件，成功返回文件描述符（fd），失败返回错误码。
     fn open(path: &str, flags: u32, mode: u16) -> SyscallResult<Fd> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 关闭文件描述符 `fd`（Linux `close`）。
@@ -205,7 +205,7 @@ pub trait SyscallOps {
     /// 释放 `fd` 对应打开文件资源；后续对同一 `fd` 的访问应失败。返回 `0` 表示
     /// 成功，负错误码表示失败。
     fn close(fd: usize) -> SyscallResult<()> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 从 `fd` 读取数据到 `buf`（Linux `read`）。
@@ -213,7 +213,7 @@ pub trait SyscallOps {
     /// 最多读 `buf` 长度字节；返回实际读到的字节数，读到文件尾返回 `0`，
     /// 出错返回负错误码。是否有数据可读由文件当前位置等因素决定。
     fn read(fd: usize, buf: &mut [u8]) -> SyscallResult<usize> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 向 `fd` 写入 `buf`（Linux `write`）。
@@ -221,7 +221,7 @@ pub trait SyscallOps {
     /// 按惯例返回实际写入的字节数，出错返回负错误码；写入多少、是否成功由
     /// 实现层决定。
     fn write(fd: usize, buf: &[u8]) -> SyscallResult<usize> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 获取已打开文件 `fd` 的状态（Linux `stat`）。
@@ -229,7 +229,7 @@ pub trait SyscallOps {
     /// 读取文件元数据（大小、权限、类型等）。按惯例需要一个用于写回结果的
     /// `stat` 结构体指针，当前签名尚未携带该参数，属接口形状占位。
     fn stat(fd: usize) -> SyscallResult<i32> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 通过路径 `path` 获取文件状态（Linux `stat` / `lstat`）。
@@ -238,7 +238,7 @@ pub trait SyscallOps {
     /// 传入的 `stat` 结构体（当前签名尚未携带该参数）；路径不存在时按惯例返回
     /// `ENOENT` 类错误码。
     fn file_stat(path: &str) -> SyscallResult<i32> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 创建新任务（细粒度资源控制，类似 Linux `clone`）。
@@ -250,7 +250,7 @@ pub trait SyscallOps {
     ///
     /// 父任务收到新任务 tid，出错返回负错误码。
     fn fork(flags: ForkFlags, user_sp: usize, entry: usize, arg: usize) -> SyscallResult<usize> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 在 [`fork`](Self::fork) 之上封装：新建独立进程（COW 地址空间、独立 fd 表、新 tgid）。
@@ -272,7 +272,7 @@ pub trait SyscallOps {
     /// 加载 `path` 指向的可执行文件，以 `args` 作为 argv、`env` 作为结构化环境变量键值对
     /// 启动；成功后不返回（进程映像已被替换），失败返回负错误码。
     fn execve(path: &str, args: &[&str], env: &[(&str, &str)]) -> SyscallResult<i32> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 将匿名内存或打开文件映射到当前进程虚拟地址空间（Linux `mmap`）。
@@ -294,7 +294,7 @@ pub trait SyscallOps {
         fd: Option<Fd>,
         offset: usize,
     ) -> SyscallResult<usize> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 解除当前进程虚拟地址区间 `[addr, addr + len)` 的内存映射（Linux `munmap`）。
@@ -302,34 +302,34 @@ pub trait SyscallOps {
     /// `addr` 须页对齐，`len` 须大于 0；若涉及共享文件映射会先回写脏数据，
     /// 若涉及共享内存段会同步递减附着计数。
     fn memory_unmap(addr: usize, len: usize) -> SyscallResult<()> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 修改当前进程虚拟地址区间 `[addr, addr + len)` 的访问权限（Linux `mprotect`）。
     ///
     /// `addr` 须页对齐；区间内存在未映射空洞时返回 `ENOMEM`。
     fn memory_protect(addr: usize, len: usize, prot: MemoryProtection) -> SyscallResult<()> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 将当前进程虚拟地址区间 `[addr, addr + len)` 中的共享文件映射回写到底层文件（Linux `msync`）。
     fn memory_sync(addr: usize, len: usize, flags: MemorySyncFlags) -> SyscallResult<()> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 读取目录 `fd` 的下一个目录项名称到 `buf`，返回写入字节数；目录末尾返回 `0`。
     fn read_dir(fd: usize, buf: &mut [u8]) -> SyscallResult<usize> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 终止当前任务（状态码 `code`）。
     fn exit(code: i32) -> SyscallResult<()> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 等待并回收目标任务 `tid`（`0` 表示任意子任务）；子任务仍在运行时阻塞直到其退出。
     fn wait(tid: usize) -> SyscallResult<usize> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 按 Linux `waitpid(2)` 语义等待子进程退出。
@@ -343,45 +343,45 @@ pub trait SyscallOps {
         target: WaitTarget,
         options: WaitOptions,
     ) -> SyscallResult<Option<(usize, WaitStatus)>> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 使当前任务阻塞休眠至少 `duration`（类似 Linux `nanosleep` / `sleep`）。
     ///
     /// 休眠期间任务处于 `Blocking` 状态不占用 CPU；`duration` 为零时主动让出一次调度机会。
     fn sleep(duration: core::time::Duration) -> SyscallResult<()> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 主动让出当前 CPU 时间片。
     fn yield_now() -> SyscallResult<()> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 关机与重启
     /// 只有当`magic1`等于`0xfee1dead`且`magic2`等于`0x00114514`时`reboot`才会被执行
     fn reboot(magic1: u32, magic2: u32, command: RebootCommand) -> SyscallResult<()> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 获取当前进程的真实用户 ID（Linux `getuid`）。
     fn uid() -> SyscallResult<u32> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 获取当前进程的有效用户 ID（Linux `geteuid`）。
     fn effective_uid() -> SyscallResult<u32> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 获取当前进程的真实组 ID（Linux `getgid`）。
     fn gid() -> SyscallResult<u32> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 获取当前进程的有效组 ID（Linux `getegid`）。
     fn effective_gid() -> SyscallResult<u32> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 设置用户 ID（Linux `setuid`）。
@@ -389,7 +389,7 @@ pub trait SyscallOps {
     /// - 特权进程（`effective_uid == 0`）：同时将 `real_uid`、`effective_uid`、`saved_uid` 设为 `uid`；
     /// - 非特权进程：仅当 `uid` 等于当前 `real_uid`、`effective_uid` 或 `saved_uid` 时将 `effective_uid` 设为 `uid`，否则返回 `EPERM`。
     fn set_uid(uid: u32) -> SyscallResult<()> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 设置有效用户 ID（POSIX `seteuid`）。
@@ -397,7 +397,7 @@ pub trait SyscallOps {
     /// - 特权进程（`effective_uid == 0`）：可将 `effective_uid` 设为任意值；
     /// - 非特权进程：仅当 `effective_uid` 等于当前 `real_uid`、`effective_uid` 或 `saved_uid` 时允许，否则返回 `EPERM`。
     fn set_effective_uid(effective_uid: u32) -> SyscallResult<()> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 设置组 ID（Linux `setgid`）。
@@ -405,7 +405,7 @@ pub trait SyscallOps {
     /// - 特权进程（`effective_uid == 0`）：同时将 `real_gid`、`effective_gid`、`saved_gid` 设为 `gid`；
     /// - 非特权进程：仅当 `gid` 等于当前 `real_gid`、`effective_gid` 或 `saved_gid` 时将 `effective_gid` 设为 `gid`，否则返回 `EPERM`。
     fn set_gid(gid: u32) -> SyscallResult<()> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 设置有效组 ID（POSIX `setegid`）。
@@ -413,45 +413,45 @@ pub trait SyscallOps {
     /// - 特权进程（`effective_uid == 0`）：可将 `effective_gid` 设为任意值；
     /// - 非特权进程：仅当 `effective_gid` 等于当前 `real_gid`、`effective_gid` 或 `saved_gid` 时允许，否则返回 `EPERM`。
     fn set_effective_gid(effective_gid: u32) -> SyscallResult<()> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 设置真实与有效用户 ID（POSIX `setreuid`）。
     ///
     /// 参数为 [`ID_UNCHANGED`]（`u32::MAX`）表示保持对应字段不变。
     fn set_re_uid(real_uid: u32, effective_uid: u32) -> SyscallResult<()> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 设置真实与有效组 ID（POSIX `setregid`）。
     ///
     /// 参数为 [`ID_UNCHANGED`]（`u32::MAX`）表示保持对应字段不变。
     fn set_re_gid(real_gid: u32, effective_gid: u32) -> SyscallResult<()> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 同时设置真实、有效与保存设置用户 ID（Linux `setresuid`）。
     ///
     /// 参数为 [`ID_UNCHANGED`]（`u32::MAX`）表示保持对应字段不变。
     fn set_res_uid(real_uid: u32, effective_uid: u32, saved_uid: u32) -> SyscallResult<()> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 同时设置真实、有效与保存设置组 ID（Linux `setresgid`）。
     ///
     /// 参数为 [`ID_UNCHANGED`]（`u32::MAX`）表示保持对应字段不变。
     fn set_res_gid(real_gid: u32, effective_gid: u32, saved_gid: u32) -> SyscallResult<()> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 获取当前进程的 `(real_uid, effective_uid, saved_uid)`（Linux `getresuid`）。
     fn res_uid() -> SyscallResult<(u32, u32, u32)> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 获取当前进程的 `(real_gid, effective_gid, saved_gid)`（Linux `getresgid`）。
     fn res_gid() -> SyscallResult<(u32, u32, u32)> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 获取或创建 System V 消息队列（Linux `msgget`）。
@@ -459,7 +459,7 @@ pub trait SyscallOps {
     /// - `key` 为 [`IPC_PRIVATE`] 时总是创建新的私有消息队列；
     /// - 成功返回消息队列标识符（`queue_id`），失败返回负错误码。
     fn message_queue_get(key: usize, flags: IpcFlags) -> SyscallResult<usize> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 向消息队列 `queue_id` 发送一条消息（Linux `msgsnd`）。
@@ -471,7 +471,7 @@ pub trait SyscallOps {
         payload: &[u8],
         flags: MessageFlags,
     ) -> SyscallResult<()> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 从消息队列 `queue_id` 接收一条消息到 `buf`（Linux `msgrcv`）。
@@ -483,7 +483,7 @@ pub trait SyscallOps {
         message_type: i64,
         flags: MessageFlags,
     ) -> SyscallResult<(i64, usize)> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 对消息队列 `queue_id` 执行控制操作（Linux `msgctl`）。
@@ -496,7 +496,7 @@ pub trait SyscallOps {
         command: IpcControlCommand,
         buf: Option<&mut MessageQueueStat>,
     ) -> SyscallResult<()> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 获取或创建 System V 共享内存段（Linux `shmget`）。
@@ -505,7 +505,7 @@ pub trait SyscallOps {
     /// - `size` 为段字节大小（打开已有段时可为 `0` 表示沿用原大小）；
     /// - 成功返回共享内存段标识符（`shm_id`），失败返回负错误码。
     fn shared_memory_get(key: usize, size: usize, flags: IpcFlags) -> SyscallResult<usize> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 将 System V 共享内存段 `shm_id` 附着到当前进程地址空间（Linux `shmat`）。
@@ -519,12 +519,12 @@ pub trait SyscallOps {
         addr: Option<usize>,
         flags: SharedMemoryAttachFlags,
     ) -> SyscallResult<usize> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 将起始虚拟地址为 `addr` 的共享内存段从当前进程地址空间分离（Linux `shmdt`）。
     fn shared_memory_detach(addr: usize) -> SyscallResult<()> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 对共享内存段 `shm_id` 执行控制操作（Linux `shmctl`）。
@@ -537,14 +537,14 @@ pub trait SyscallOps {
         command: IpcControlCommand,
         buf: Option<&mut SharedMemoryStat>,
     ) -> SyscallResult<()> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 
     /// 创建一对匿名管道文件描述符 `(read_fd, write_fd)`（Linux `pipe` / `pipe2`）。
     ///
     /// `flags` 支持 `O_NONBLOCK` 等打开标志（为 `0` 时等价于 `pipe(2)`）。
     fn pipe(flags: u32) -> SyscallResult<(Fd, Fd)> {
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     }
 }
 

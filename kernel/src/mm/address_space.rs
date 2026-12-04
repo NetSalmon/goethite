@@ -4,7 +4,7 @@
 //! 子页表组成，后续用于进程地址空间的构建与切换。
 //!
 //! 三张页表按 Sv39 的 V2/V1/V0 三级寻址组织：`root` 存 V2 分量，level-1 页表存
-//! V1 分量，level-0 页表存 V0 分量并存放实际数据帧的叶项。中间页表用 [`Handle`]
+//! V1 分量，level-0 页表存 V0 分量并存放实际数据帧的叶项。中间页表用 [`PageBox`]
 //! 从伙伴系统分配并以自身物理页号（PhysicalPageNumber）为键存入 [`AddressSpace::children`]。
 use alloc::collections::BTreeMap;
 use core::{arch::asm, fmt::Debug};
@@ -21,7 +21,7 @@ use goethite_riscv64::{
 
 use crate::{
     mm::{
-        object::{AllocError, Handle, Init},
+        page_box::{AllocError, Init, PageBox},
         page_table::{PageTable, PageTableEntry, PageTableEntryFlags},
     },
     proc::TaskGroupId,
@@ -31,9 +31,9 @@ use crate::{
 #[derive(Debug)]
 pub struct AddressSpace {
     /// 根页表，映射地址空间的顶层。
-    pub root: Handle<PageTable, Init>,
+    pub root: PageBox<PageTable, Init>,
     /// 中间页表（level-1 / level-0），以自身的物理页号（PhysicalPageNumber）为键。
-    pub children: BTreeMap<usize, Handle<PageTable, Init>>,
+    pub children: BTreeMap<usize, PageBox<PageTable, Init>>,
 }
 
 impl Default for AddressSpace {
@@ -52,7 +52,7 @@ impl AddressSpace {
 
     /// 同上，但根页表分配失败时返回 [`AllocError`] 而不是 panic。
     pub fn try_new() -> Result<Self, AllocError> {
-        let root = Handle::alloc()?.init(PageTable::new());
+        let root = PageBox::alloc()?.init(PageTable::new());
         Ok(Self {
             root,
             children: BTreeMap::new(),
@@ -82,7 +82,7 @@ impl AddressSpace {
         let pt1_key = {
             let pte2 = &mut self.root.entries[vpn2];
             if !pte2.valid() {
-                let new_pt = Handle::alloc()?.init(PageTable::new());
+                let new_pt = PageBox::alloc()?.init(PageTable::new());
                 let addr = new_pt.get().physical_addr();
                 pte2.set_ppn(addr.ppn() as u64);
                 pte2.set_valid(true);
@@ -100,7 +100,7 @@ impl AddressSpace {
                 !pt1.entries[vpn1].valid()
             };
             if need_create {
-                let new_pt = Handle::alloc()?.init(PageTable::new());
+                let new_pt = PageBox::alloc()?.init(PageTable::new());
                 let addr = new_pt.get().physical_addr();
                 {
                     let pt1 = self

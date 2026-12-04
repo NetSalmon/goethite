@@ -40,7 +40,7 @@ impl Credential {
             self.effective_uid = uid;
             Ok(())
         } else {
-            Err(goethite_abi::PosixErrno::EPERM)
+            Err(goethite_abi::Errno::EPERM)
         }
     }
 
@@ -54,7 +54,7 @@ impl Credential {
             self.effective_uid = euid;
             Ok(())
         } else {
-            Err(goethite_abi::PosixErrno::EPERM)
+            Err(goethite_abi::Errno::EPERM)
         }
     }
 
@@ -69,7 +69,7 @@ impl Credential {
             self.effective_gid = gid;
             Ok(())
         } else {
-            Err(goethite_abi::PosixErrno::EPERM)
+            Err(goethite_abi::Errno::EPERM)
         }
     }
 
@@ -83,7 +83,7 @@ impl Credential {
             self.effective_gid = egid;
             Ok(())
         } else {
-            Err(goethite_abi::PosixErrno::EPERM)
+            Err(goethite_abi::Errno::EPERM)
         }
     }
 
@@ -98,14 +98,14 @@ impl Credential {
                 && r != self.uid
                 && r != self.effective_uid
             {
-                return Err(goethite_abi::PosixErrno::EPERM);
+                return Err(goethite_abi::Errno::EPERM);
             }
             if let Some(e) = euid
                 && e != self.uid
                 && e != self.effective_uid
                 && e != self.saved_uid
             {
-                return Err(goethite_abi::PosixErrno::EPERM);
+                return Err(goethite_abi::Errno::EPERM);
             }
         }
 
@@ -132,14 +132,14 @@ impl Credential {
                 && r != self.gid
                 && r != self.effective_gid
             {
-                return Err(goethite_abi::PosixErrno::EPERM);
+                return Err(goethite_abi::Errno::EPERM);
             }
             if let Some(e) = egid
                 && e != self.gid
                 && e != self.effective_gid
                 && e != self.saved_gid
             {
-                return Err(goethite_abi::PosixErrno::EPERM);
+                return Err(goethite_abi::Errno::EPERM);
             }
         }
 
@@ -167,7 +167,7 @@ impl Credential {
                 |id: Uid| id == self.uid || id == self.effective_uid || id == self.saved_uid;
             for candidate in [ruid, euid, suid].into_iter().flatten() {
                 if !allowed(candidate) {
-                    return Err(goethite_abi::PosixErrno::EPERM);
+                    return Err(goethite_abi::Errno::EPERM);
                 }
             }
         }
@@ -196,7 +196,7 @@ impl Credential {
                 |id: Gid| id == self.gid || id == self.effective_gid || id == self.saved_gid;
             for candidate in [rgid, egid, sgid].into_iter().flatten() {
                 if !allowed(candidate) {
-                    return Err(goethite_abi::PosixErrno::EPERM);
+                    return Err(goethite_abi::Errno::EPERM);
                 }
             }
         }

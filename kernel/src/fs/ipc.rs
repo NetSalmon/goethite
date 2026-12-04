@@ -27,7 +27,7 @@ use alloc::{
 };
 use core::sync::atomic::{AtomicUsize, Ordering};
 
-use goethite_abi::PosixErrno;
+use goethite_abi::Errno;
 use goethite_dashmap::{DashMap, Entry};
 use goethite_fs::{
     error::{FsError, FsResult},
@@ -127,18 +127,18 @@ fn current_credential() -> Credential {
     Credential::root()
 }
 
-fn errno_to_fs_error(err: PosixErrno) -> FsError {
+fn errno_to_fs_error(err: Errno) -> FsError {
     match err {
-        PosixErrno::ENOENT => FsError::NotFound,
-        PosixErrno::EEXIST => FsError::AlreadyExists,
-        PosixErrno::EACCES | PosixErrno::EPERM => FsError::PermissionDenied,
-        PosixErrno::ENOMEM => FsError::OutOfMemory,
-        PosixErrno::ENOSPC => FsError::NoSpace,
-        PosixErrno::EAGAIN | PosixErrno::ENOMSG => FsError::WouldBlock,
-        PosixErrno::EPIPE => FsError::BrokenPipe,
-        PosixErrno::ESPIPE => FsError::IllegalSeek,
-        PosixErrno::EBUSY => FsError::Busy,
-        PosixErrno::EIO => FsError::Io,
+        Errno::ENOENT => FsError::NotFound,
+        Errno::EEXIST => FsError::AlreadyExists,
+        Errno::EACCES | Errno::EPERM => FsError::PermissionDenied,
+        Errno::ENOMEM => FsError::OutOfMemory,
+        Errno::ENOSPC => FsError::NoSpace,
+        Errno::EAGAIN | Errno::ENOMSG => FsError::WouldBlock,
+        Errno::EPIPE => FsError::BrokenPipe,
+        Errno::ESPIPE => FsError::IllegalSeek,
+        Errno::EBUSY => FsError::Busy,
+        Errno::EIO => FsError::Io,
         _ => FsError::InvalidArgument,
     }
 }

@@ -4,7 +4,7 @@
 //! 记住离开这块栈时的栈指针。换栈见 [`Stack::switch_to`]：当前 `sp` 写入
 //! 本栈，再从目标栈保存的 `sp` 恢复。
 //!
-//! 底层内存由 [`RefHandle`] 持有，因此 [`Stack`] 可以 [`Clone`]：克隆出的栈
+//! 底层内存由 [`PageArc`] 持有，因此 [`Stack`] 可以 [`Clone`]：克隆出的栈
 //! 共享同一段栈内存，引用计数归零时才归还页块。
 
 use core::sync::atomic::{Ordering, compiler_fence};
@@ -13,14 +13,14 @@ use goethite_config::KERNEL_STACK_SIZE;
 
 use crate::{
     arch::riscv64::switch::{self, SWITCH_FRAME_SIZE},
-    mm::object::{AllocError, Init, RefHandle},
+    mm::page_box::{AllocError, Init, PageArc},
 };
 
 /// 换栈时除切换帧以外，调用链本身还要占用的栈空间。
 const SWITCH_HEADROOM: usize = 512;
 
 pub struct Stack {
-    pub handle: RefHandle<[u8; KERNEL_STACK_SIZE], Init>,
+    pub handle: PageArc<[u8; KERNEL_STACK_SIZE], Init>,
     /// 离开本栈时保存的栈指针。
     ///
     /// 新建时等于栈顶，表示还没有可恢复的帧。[`Stack::set_entry`] 写成初始帧
@@ -49,7 +49,7 @@ impl Default for Stack {
 
 impl Stack {
     pub fn try_new() -> Result<Stack, AllocError> {
-        let handle = RefHandle::alloc()?;
+        let handle = PageArc::alloc()?;
         let handle = handle.init_zeroed();
         let sp = raw_top(&handle) as usize;
 
@@ -148,11 +148,11 @@ impl Stack {
     }
 }
 
-fn raw_bottom(handle: &RefHandle<[u8; KERNEL_STACK_SIZE], Init>) -> *const () {
+fn raw_bottom(handle: &PageArc<[u8; KERNEL_STACK_SIZE], Init>) -> *const () {
     unsafe { handle.as_ptr() }
 }
 
-fn raw_top(handle: &RefHandle<[u8; KERNEL_STACK_SIZE], Init>) -> *const () {
+fn raw_top(handle: &PageArc<[u8; KERNEL_STACK_SIZE], Init>) -> *const () {
     // `as_ptr` 返回 `*const ()`。`()` 是零大小类型，对它 `offset` 不会按字节
     // 移动地址，所以先换成 `*const u8`。
     unsafe { (handle.as_ptr() as *const u8).add(KERNEL_STACK_SIZE) as *const () }

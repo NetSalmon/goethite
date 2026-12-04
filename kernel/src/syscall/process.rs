@@ -11,7 +11,7 @@ pub(super) fn fork(
 ) -> SyscallResult<usize> {
     // 同一线程组（share_tgid）必须共享同一虚拟地址空间（share_vm）。
     if flags.share_tgid() && !flags.share_vm() {
-        return Err(PosixErrno::EINVAL);
+        return Err(Errno::EINVAL);
     }
 
     let parent_tid = current_task_id()?;
@@ -26,7 +26,7 @@ pub(super) fn fork(
         parent_cred,
     ) = {
         let sched = SCHEDULER.lock();
-        let parent = sched.task(parent_tid).ok_or(PosixErrno::ESRCH)?;
+        let parent = sched.task(parent_tid).ok_or(Errno::ESRCH)?;
         (
             parent.task_group_id,
             parent.process_group_id,
@@ -44,14 +44,11 @@ pub(super) fn fork(
         let tgid = if flags.share_tgid() {
             parent_tgid
         } else {
-            alloc_task_group_id().ok_or(PosixErrno::EAGAIN)?
+            alloc_task_group_id().ok_or(Errno::EAGAIN)?
         };
         (parent_vm, tgid, !flags.share_tgid())
     } else {
-        let cow_ms = parent_vm
-            .lock()
-            .fork_cow()
-            .map_err(|_| PosixErrno::ENOMEM)?;
+        let cow_ms = parent_vm.lock().fork_cow().map_err(|_| Errno::ENOMEM)?;
         let tgid = cow_ms.task_group_id;
         (Arc::new(SpinLock::new(cow_ms)), tgid, false)
     };
@@ -61,7 +58,7 @@ pub(super) fn fork(
         if allocated_new_tgid {
             dealloc_task_group_id(child_tgid);
         }
-        return Err(PosixErrno::EAGAIN);
+        return Err(Errno::EAGAIN);
     };
 
     // 3. 文件描述符表：共享同一表或克隆独立副本。
@@ -76,7 +73,7 @@ pub(super) fn fork(
     let child_stack = if flags.share_stack() {
         parent_stack
     } else {
-        Stack::try_new().map_err(|_| PosixErrno::ENOMEM)?
+        Stack::try_new().map_err(|_| Errno::ENOMEM)?
     };
 
     // 5. 构造子任务上下文。
@@ -121,14 +118,14 @@ pub(super) fn execve(path: &str, args: &[&str], env: &[(&str, &str)]) -> Syscall
 
     let stat = VFS.stat(&Path::new(path)).map_err(fs_error_to_errno)?;
     if stat.mode.file_type() != FileType::REGULAR {
-        return Err(PosixErrno::EACCES);
+        return Err(Errno::EACCES);
     }
     if !stat.check_access(
         cred.effective_uid.0,
         cred.effective_gid.0,
         AccessRequest::EXECUTE,
     ) {
-        return Err(PosixErrno::EACCES);
+        return Err(Errno::EACCES);
     }
 
     let argv: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
@@ -138,11 +135,11 @@ pub(super) fn execve(path: &str, args: &[&str], env: &[(&str, &str)]) -> Syscall
     }
 
     let (new_ms, mut new_ctx) =
-        load_task_image(&Path::new(path), argv, &envp).map_err(|_| PosixErrno::ENOENT)?;
+        load_task_image(&Path::new(path), argv, &envp).map_err(|_| Errno::ENOENT)?;
 
     let vm = {
         let sched = SCHEDULER.lock();
-        let task = sched.task(tid).ok_or(PosixErrno::ESRCH)?;
+        let task = sched.task(tid).ok_or(Errno::ESRCH)?;
         Arc::clone(&task.memory_set)
     };
 
@@ -155,7 +152,7 @@ pub(super) fn execve(path: &str, args: &[&str], env: &[(&str, &str)]) -> Syscall
     new_ctx.satp = new_satp;
 
     let mut sched = SCHEDULER.lock();
-    let task = sched.task_mut(tid).ok_or(PosixErrno::ESRCH)?;
+    let task = sched.task_mut(tid).ok_or(Errno::ESRCH)?;
     task.context = new_ctx;
     task.credential.apply_exec(stat.mode, stat.uid, stat.gid);
     Ok(0)
@@ -166,7 +163,7 @@ pub(super) fn exit(code: i32) -> SyscallResult<()> {
     let cleanup_tgid = {
         let mut sched = SCHEDULER.lock();
         let (parent_id, pgid, tgid, cred) = {
-            let task = sched.task_mut(tid).ok_or(PosixErrno::ESRCH)?;
+            let task = sched.task_mut(tid).ok_or(Errno::ESRCH)?;
             task.exit_code = Some(code);
             (
                 task.parent_id,
@@ -197,7 +194,7 @@ pub(super) fn wait(target_tid: usize) -> SyscallResult<usize> {
     };
     match try_wait_child(target, WaitOptions::new())? {
         WaitAttempt::Reaped { tid, .. } => Ok(tid),
-        WaitAttempt::NoHang | WaitAttempt::Blocked => Err(PosixErrno::EAGAIN),
+        WaitAttempt::NoHang | WaitAttempt::Blocked => Err(Errno::EAGAIN),
     }
 }
 
@@ -208,7 +205,7 @@ pub(super) fn wait_pid(
     match try_wait_child(target, options)? {
         WaitAttempt::Reaped { tid, status } => Ok(Some((tid, status))),
         WaitAttempt::NoHang => Ok(None),
-        WaitAttempt::Blocked => Err(PosixErrno::EAGAIN),
+        WaitAttempt::Blocked => Err(Errno::EAGAIN),
     }
 }
 
@@ -223,7 +220,7 @@ pub(super) fn yield_now() -> SyscallResult<()> {
 
 pub(super) fn reboot(magic1: u32, magic2: u32, command: RebootCommand) -> SyscallResult<()> {
     if !current_credential()?.is_root() {
-        return Err(PosixErrno::EPERM);
+        return Err(Errno::EPERM);
     }
     if magic1 == REBOOT_MAGIC1 && magic2 == REBOOT_MAGIC2 {
         match command {
@@ -237,13 +234,13 @@ pub(super) fn reboot(magic1: u32, magic2: u32, command: RebootCommand) -> Syscal
                 goethite_riscv64::sbi::srst::system_reset(ResetType::WARM_REBOOT, ResetReason::NONE)
             }
             _ => {
-                return Err(PosixErrno::EINVAL);
+                return Err(Errno::EINVAL);
             }
         }
-        .map_err(|_| PosixErrno::EFAULT)?;
+        .map_err(|_| Errno::EFAULT)?;
 
         Ok(())
     } else {
-        Err(PosixErrno::EINVAL)
+        Err(Errno::EINVAL)
     }
 }

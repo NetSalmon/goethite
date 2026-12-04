@@ -27,7 +27,7 @@ use core::{
 };
 
 use goethite_config::DEVICE_ID_MINOR_BITS;
-use goethite_id_alloc::IdAlloc;
+use goethite_id_alloc::IdAllocator;
 use goethite_macros::{bits, numeric};
 use goethite_sync::RwLock;
 
@@ -576,7 +576,7 @@ impl FileOps for MountDirOps {
 /// 无底层设备的虚拟文件系统匿名设备号（`major = 0`）分配器接口。
 ///
 /// 内核侧可通过 [`Vfs::with_anon_dev_alloc`] 注入由 `DeviceManager` 统一管理的
-/// `major = 0` 分配器；未注入时 [`Vfs`] 回退到内置的 [`IdAlloc`] 分配器（便于
+/// `major = 0` 分配器；未注入时 [`Vfs`] 回退到内置的 [`IdAllocator`] 分配器（便于
 /// 宿主机单元测试独立使用 `goethite-fs`）。
 pub trait AnonDeviceAllocator: Send + Sync {
     /// 分配一个非零匿名设备号（`major = 0`）；空间耗尽时返回 `None`。
@@ -592,7 +592,7 @@ pub struct Vfs {
     /// 外部注入的匿名设备号分配器（内核侧对接 `DeviceManager` 的 `major = 0`）。
     anon_device_allocator: Option<&'static dyn AnonDeviceAllocator>,
     /// 未注入外部分配器时的回退分配器（`major = 0`，`minor ∈ 1..ANON_DEVICE_END`）。
-    anon_devices: RwLock<Option<IdAlloc<u64, 0>>>,
+    anon_devices: RwLock<Option<IdAllocator<u64, 0>>>,
 }
 
 impl Vfs {
@@ -622,7 +622,7 @@ impl Vfs {
         }
         let mut guard = self.anon_devices.write();
         let allocator = guard.get_or_insert_with(|| {
-            IdAlloc::from_range(1..ANON_DEVICE_END).expect("anon dev range must be valid")
+            IdAllocator::from_range(1..ANON_DEVICE_END).expect("anon dev range must be valid")
         });
         allocator.alloc().ok_or(FsError::NoSpace)
     }

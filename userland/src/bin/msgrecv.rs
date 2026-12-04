@@ -2,8 +2,8 @@
 #![no_main]
 
 use goethite_userland::{
-    IpcControlCommand, IpcFlags, MessageFlags, MessageQueueStat, PosixErrno, SyscallOps, Syscalls,
-    args, eprintln, exit, println,
+    Errno, IpcControlCommand, IpcFlags, MessageFlags, MessageQueueStat, SyscallOps, Syscalls, args,
+    eprintln, exit, println,
 };
 
 const DEFAULT_KEY: usize = 0x1234;
@@ -91,7 +91,7 @@ pub fn main() {
     let (recv_type, len) = loop {
         match Syscalls::message_queue_recv(msqid, &mut buf, msgtyp, flags) {
             Ok(res) => break res,
-            Err(PosixErrno::EAGAIN) if wait && !copy => {
+            Err(Errno::EAGAIN) if wait && !copy => {
                 let _ = Syscalls::yield_now();
             }
             Err(err) => {

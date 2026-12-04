@@ -38,7 +38,7 @@ use desc::{DeviceDescriptor, DeviceId};
 use driver::Driver;
 use goethite_config::DEVICE_ID_MINOR_BITS;
 pub use goethite_fs::types::{FileMode, FileType};
-use goethite_id_alloc::IdAlloc;
+use goethite_id_alloc::IdAllocator;
 use goethite_macros::lazy;
 use goethite_riscv64::addr::{PhysicalAddr, VirtualAddr};
 
@@ -391,15 +391,16 @@ pub struct DeviceManager {
     /// 已被驱动申请的主设备号集合（预设或动态）。
     claimed_majors: BTreeSet<usize>,
     /// 两级设备号分配器。
-    ids: IdAlloc<DeviceId, DEVICE_ID_MINOR_BITS>,
+    ids: IdAllocator<DeviceId, DEVICE_ID_MINOR_BITS>,
 }
 
 impl DeviceManager {
     /// 构造一个空的设备管理器，并预留全部 [`PRESET_MAJORS`]。
     pub fn new() -> Self {
-        let mut ids =
-            IdAlloc::from_range(DeviceId::from(0)..DeviceId::from(goethite_config::DEVICE_ID_MAX))
-                .expect("device id range must be valid");
+        let mut ids = IdAllocator::from_range(
+            DeviceId::from(0)..DeviceId::from(goethite_config::DEVICE_ID_MAX),
+        )
+        .expect("device id range must be valid");
 
         // 预留 major = 0 给无底层设备的虚拟文件系统（类似 Linux `UNNAMED_MAJOR`），
         // 同时预占 minor = 0（保留为“未设置”），后续匿名设备号从 (0, 1) 起分配。

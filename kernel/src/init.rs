@@ -7,7 +7,6 @@ use goethite_macros::load_symbol;
 use goethite_riscv64::{addr::PhysicalAddr, registers::csr::Sie, sbi, trap::Interrupt};
 
 use crate::{
-    FDT_ADDR,
     device::{
         desc::DEVICE_DESCRIPTOR_MANAGER,
         driver,
@@ -17,6 +16,7 @@ use crate::{
         virtio::{blk::VirtioBlockDriver, net::VirtioNetDriver, rng::VirtioRngDriver},
     },
     error::{KernelError, KernelResult},
+    fdt_addr,
     mm::{
         address_space::ADDRESS_SPACE_MANAGER, allocator::FRAME_ALLOCATOR,
         page_table::PageTableEntryFlags,
@@ -155,7 +155,7 @@ pub fn page_table(memory_ranges: &[Range<usize>]) -> KernelResult<()> {
 /// 返回设备树中声明的**全部物理内存区间**（含内核镜像与 FDT 所在部分），供
 /// [`page_table`] 建立线性映射。
 pub fn buddy_system() -> KernelResult<Vec<Range<usize>>> {
-    let ptr = unsafe { FDT_ADDR }.as_ptr();
+    let ptr = fdt_addr().as_ptr();
 
     let root = unsafe { fdt::Fdt::from_ptr(ptr) }.map_err(KernelError::Fdt)?;
 
@@ -172,7 +172,7 @@ pub fn buddy_system() -> KernelResult<Vec<Range<usize>>> {
     // 既避免直接引用低地址符号 _end 导致的 PCREL 重定位溢出，又消除硬编码魔数
     let kernel_phys_end = goethite_config::align_up(kernel_end, PAGE_SIZE) + PAGE_SIZE;
 
-    let fdt_paddr = *unsafe { FDT_ADDR }.to_physical_addr();
+    let fdt_paddr = *fdt_addr().to_physical_addr();
 
     let mut ranges = Vec::new();
 

@@ -19,18 +19,18 @@ pub struct CpuCaches(pub PerCpu<SlowCaches, MAX_CPUS>);
 pub struct SlowCaches(pub(crate) [Cache; SLUB_MAX_CACHES]);
 
 /// 全局堆：包含 per-CPU 快速缓存与一把自旋锁保护的慢速缓存。
-pub struct Caches {
+pub struct SlubAllocator {
     cpu_caches: CpuCaches,
     slow_caches: SpinLock<SlowCaches>,
 }
 
-impl Default for Caches {
+impl Default for SlubAllocator {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl Caches {
+impl SlubAllocator {
     /// 构造：每个 hart 一份 `SlowCaches`，慢速缓存整体加锁。
     pub fn new() -> Self {
         Self {
@@ -60,9 +60,9 @@ impl Caches {
 
 // SAFETY: `slow_caches` 由自旋锁串行化对 `SlowCaches` 的访问，
 // `cpu_caches` 通过 `PerCpu` 让各 hart 只访问自己的槽位，互不相交，
-// 因此 `Caches` 可安全地在执行流之间共享或转移。
-unsafe impl Send for Caches {}
-unsafe impl Sync for Caches {}
+// 因此 `SlubAllocator` 可安全地在执行流之间共享或转移。
+unsafe impl Send for SlubAllocator {}
+unsafe impl Sync for SlubAllocator {}
 
 impl Default for SlowCaches {
     fn default() -> Self {

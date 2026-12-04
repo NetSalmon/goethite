@@ -10,7 +10,7 @@ use core::{
     ptr, slice,
 };
 
-use goethite_abi::PosixErrno;
+use goethite_abi::Errno;
 use goethite_stack::StackRef;
 
 use crate::{
@@ -145,13 +145,13 @@ pub unsafe extern "C" fn setenv(
     overwrite: c_int,
 ) -> c_int {
     if name.is_null() || value.is_null() {
-        set_errno(PosixErrno::EINVAL.0 as c_int);
+        set_errno(Errno::EINVAL.0 as c_int);
         return -1;
     }
     let name_len = unsafe { strlen(name) };
     let name_bytes = unsafe { slice::from_raw_parts(name as *const u8, name_len) };
     if name_len == 0 || name_bytes.contains(&b'=') {
-        set_errno(PosixErrno::EINVAL.0 as c_int);
+        set_errno(Errno::EINVAL.0 as c_int);
         return -1;
     }
     let val_len = unsafe { strlen(value) };
@@ -166,7 +166,7 @@ pub unsafe extern "C" fn setenv(
                     }
                     let new_entry = alloc_key_value_cstr(name_bytes, val_bytes);
                     if new_entry.is_null() {
-                        set_errno(PosixErrno::ENOMEM.0 as c_int);
+                        set_errno(Errno::ENOMEM.0 as c_int);
                         return -1;
                     }
                     *environ.add(i) = new_entry;
@@ -176,12 +176,12 @@ pub unsafe extern "C" fn setenv(
         }
 
         if !ensure_capacity(ENV_LEN + 1) {
-            set_errno(PosixErrno::ENOMEM.0 as c_int);
+            set_errno(Errno::ENOMEM.0 as c_int);
             return -1;
         }
         let new_entry = alloc_key_value_cstr(name_bytes, val_bytes);
         if new_entry.is_null() {
-            set_errno(PosixErrno::ENOMEM.0 as c_int);
+            set_errno(Errno::ENOMEM.0 as c_int);
             return -1;
         }
         *environ.add(ENV_LEN) = new_entry;
@@ -195,13 +195,13 @@ pub unsafe extern "C" fn setenv(
 #[cfg_attr(target_arch = "riscv64", unsafe(no_mangle))]
 pub unsafe extern "C" fn unsetenv(name: *const c_char) -> c_int {
     if name.is_null() {
-        set_errno(PosixErrno::EINVAL.0 as c_int);
+        set_errno(Errno::EINVAL.0 as c_int);
         return -1;
     }
     let name_len = unsafe { strlen(name) };
     let name_bytes = unsafe { slice::from_raw_parts(name as *const u8, name_len) };
     if name_len == 0 || name_bytes.contains(&b'=') {
-        set_errno(PosixErrno::EINVAL.0 as c_int);
+        set_errno(Errno::EINVAL.0 as c_int);
         return -1;
     }
 
@@ -229,7 +229,7 @@ pub unsafe extern "C" fn unsetenv(name: *const c_char) -> c_int {
 #[cfg_attr(target_arch = "riscv64", unsafe(no_mangle))]
 pub unsafe extern "C" fn putenv(string: *mut c_char) -> c_int {
     if string.is_null() {
-        set_errno(PosixErrno::EINVAL.0 as c_int);
+        set_errno(Errno::EINVAL.0 as c_int);
         return -1;
     }
     let len = unsafe { strlen(string) };
@@ -239,7 +239,7 @@ pub unsafe extern "C" fn putenv(string: *mut c_char) -> c_int {
         return unsafe { unsetenv(string) };
     };
     if eq_pos == 0 {
-        set_errno(PosixErrno::EINVAL.0 as c_int);
+        set_errno(Errno::EINVAL.0 as c_int);
         return -1;
     }
     let key = &bytes[..eq_pos];
@@ -254,7 +254,7 @@ pub unsafe extern "C" fn putenv(string: *mut c_char) -> c_int {
             }
         }
         if !ensure_capacity(ENV_LEN + 1) {
-            set_errno(PosixErrno::ENOMEM.0 as c_int);
+            set_errno(Errno::ENOMEM.0 as c_int);
             return -1;
         }
         *environ.add(ENV_LEN) = string;

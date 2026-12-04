@@ -350,13 +350,13 @@ pub fn rwlock(_attr: TokenStream, item: TokenStream) -> TokenStream {
 /// - 不支持泛型与其余数据类型（`Id` 派生仅面向包装类型）。
 ///
 /// ```ignore
-/// use goethite_id_alloc::{Id, IdAlloc};
+/// use goethite_id_alloc::{Id, IdAllocator};
 ///
 /// #[derive(Id)]
 /// pub struct Wrap(pub u32);
 ///
 /// // 自动获得：Debug、Clone、Copy、PartialEq、Eq、PartialOrd、Ord、Id
-/// let mut a = IdAlloc::<Wrap, 0>::from_range(Wrap(0)..Wrap(3)).unwrap();
+/// let mut a = IdAllocator::<Wrap, 0>::from_range(Wrap(0)..Wrap(3)).unwrap();
 /// assert_eq!(a.alloc(), Some(Wrap(0)));
 /// assert_eq!(format!("{:?}", Wrap(1)), "Wrap(1)");
 /// ```

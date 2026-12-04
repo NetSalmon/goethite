@@ -27,7 +27,7 @@ use crate::{
         driver::Driver,
         preset,
         virtio::mmio::{
-            DeviceType, VirtQueueConfig, VirtioDevice, is_device,
+            DeviceType, VirtioDevice, VirtioMmio, is_device,
             queue::{DescriptorFlags, VirtQueue, VirtQueueDescriptor},
         },
         virtual_to_physical,
@@ -179,7 +179,7 @@ impl From<DeviceInfo> for VirtioNet {
 impl Drop for VirtioNet {
     fn drop(&mut self) {
         // 写 0 到 status 让设备停止 DMA，再归还接收页。
-        VirtQueueConfig {
+        VirtioMmio {
             device: self.device,
         }
         .write_status(0);
@@ -207,7 +207,7 @@ impl VirtioNet {
 
     /// 当前传输下的包头长度。modern 固定带 `num_buffers`，legacy 则没有。
     fn header_size(&self) -> usize {
-        let version = VirtQueueConfig {
+        let version = VirtioMmio {
             device: self.device(),
         }
         .version();
@@ -389,7 +389,7 @@ impl VirtioNet {
     }
 
     fn ack_interrupt(&self) {
-        let cfg = VirtQueueConfig {
+        let cfg = VirtioMmio {
             device: self.device(),
         };
         let status = cfg.interrupt_status();

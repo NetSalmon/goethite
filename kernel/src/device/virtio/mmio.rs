@@ -1,6 +1,6 @@
 //! virtio-mmio 传输层。
 //!
-//! 定义 MMIO 寄存器布局（[`VirtQueueConfig`]）、设备状态 / 类型枚举与虚拟队列
+//! 定义 MMIO 寄存器布局（[`VirtioMmio`]）、设备状态 / 类型枚举与虚拟队列
 //! 结构；设备初始化流程见 [`handshake`]，队列实现见 [`queue`]。
 //!
 //! [`VirtioDevice`] 抽象出与具体设备类型无关的探测、特征协商与队列 0 配置，
@@ -25,13 +25,13 @@ use crate::{
     mmio_regs,
 };
 
-pub struct VirtQueueConfig {
+pub struct VirtioMmio {
     pub device: DeviceInfo,
 }
 
 /// 判断 `device` 是否为指定 virtio 设备类型（读取 `device_id` 寄存器）。
 pub(crate) fn is_device(device: DeviceInfo, expected: DeviceType) -> bool {
-    VirtQueueConfig { device }.device_id() == expected.0
+    VirtioMmio { device }.device_id() == expected.0
 }
 
 numeric! {
@@ -71,7 +71,7 @@ numeric! {
 
 // 生成 magic_value() / write_magic_value() 等寄存器访问方法。
 mmio_regs! {
-    VirtQueueConfig: [
+    VirtioMmio: [
         magic_value: u32 => 0x000,
         version: u32 => 0x004,
         device_id: u32 => 0x008,
@@ -156,7 +156,7 @@ pub trait VirtioDevice: Sized {
             return Ok(());
         }
 
-        let mut cfg = VirtQueueConfig {
+        let mut cfg = VirtioMmio {
             device: self.device(),
         };
         let is_modern = cfg.version() != VIRTIO_VERSION_LEGACY;

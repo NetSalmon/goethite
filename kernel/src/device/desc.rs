@@ -19,7 +19,7 @@ use fdt::{
 use goethite_id_alloc::Id;
 use goethite_macros::{bits, lazy};
 
-use crate::{FDT_ADDR, device::Resource};
+use crate::{device::Resource, fdt_addr};
 
 /// 从单个设备树（FDT）节点提取出的设备元数据。
 pub struct DeviceDescriptor {
@@ -237,4 +237,4 @@ impl DeviceDescriptorManager {
 
 #[lazy(rwlock)]
 pub static DEVICE_DESCRIPTOR_MANAGER: DeviceDescriptorManager =
-    unsafe { DeviceDescriptorManager::from_fdt_ptr({ FDT_ADDR }.as_ptr()) };
+    unsafe { DeviceDescriptorManager::from_fdt_ptr(fdt_addr().as_ptr()) };

@@ -4,7 +4,7 @@ use fdt::FdtError;
 use goethite_fs::{device::IoError as FsIoError, error::FsError};
 
 use crate::{
-    mm::{address_space::AddressSpaceError, object::AllocError},
+    mm::{address_space::AddressSpaceError, page_box::AllocError},
     proc::exec::ExecError,
 };
 

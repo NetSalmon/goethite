@@ -31,12 +31,12 @@ pub fn handle_syscall(regs: &Registers) -> SyscallOutcome {
     match Syscall::from(regs.a7) {
         Syscall::OPEN => {
             if regs.a0 == 0 && regs.a1 != 0 {
-                return SyscallOutcome::Return((-i64::from(PosixErrno::EFAULT)) as u64);
+                return SyscallOutcome::Return((-i64::from(Errno::EFAULT)) as u64);
             }
             let _sum = UserAccessGuard::enter();
             let bytes = unsafe { &*slice_from_raw_parts(regs.a0 as *const u8, regs.a1 as usize) };
             let Ok(path) = str::from_utf8(bytes) else {
-                return SyscallOutcome::Return((-i64::from(PosixErrno::EINVAL)) as u64);
+                return SyscallOutcome::Return((-i64::from(Errno::EINVAL)) as u64);
             };
             SyscallOutcome::Return(encode_result(
                 SyscallHandler::open(path, regs.a2 as u32, regs.a3 as u16),
@@ -49,7 +49,7 @@ pub fn handle_syscall(regs: &Registers) -> SyscallOutcome {
         )),
         Syscall::READ => {
             if regs.a1 == 0 && regs.a2 != 0 {
-                return SyscallOutcome::Return((-i64::from(PosixErrno::EFAULT)) as u64);
+                return SyscallOutcome::Return((-i64::from(Errno::EFAULT)) as u64);
             }
             let _sum = UserAccessGuard::enter();
             let buf =
@@ -61,7 +61,7 @@ pub fn handle_syscall(regs: &Registers) -> SyscallOutcome {
         }
         Syscall::WRITE => {
             if regs.a1 == 0 && regs.a2 != 0 {
-                return SyscallOutcome::Return((-i64::from(PosixErrno::EFAULT)) as u64);
+                return SyscallOutcome::Return((-i64::from(Errno::EFAULT)) as u64);
             }
             let _sum = UserAccessGuard::enter();
             let buf = unsafe { &*slice_from_raw_parts(regs.a1 as *const u8, regs.a2 as usize) };
@@ -77,12 +77,12 @@ pub fn handle_syscall(regs: &Registers) -> SyscallOutcome {
         }
         Syscall::FILE_STAT => {
             if regs.a0 == 0 && regs.a1 != 0 {
-                return SyscallOutcome::Return((-i64::from(PosixErrno::EFAULT)) as u64);
+                return SyscallOutcome::Return((-i64::from(Errno::EFAULT)) as u64);
             }
             let _sum = UserAccessGuard::enter();
             let bytes = unsafe { &*slice_from_raw_parts(regs.a0 as *const u8, regs.a1 as usize) };
             let Ok(path) = str::from_utf8(bytes) else {
-                return SyscallOutcome::Return((-i64::from(PosixErrno::EINVAL)) as u64);
+                return SyscallOutcome::Return((-i64::from(Errno::EINVAL)) as u64);
             };
             SyscallOutcome::Return(encode_result(SyscallHandler::file_stat(path), |v| v as i64))
         }
@@ -97,7 +97,7 @@ pub fn handle_syscall(regs: &Registers) -> SyscallOutcome {
         )),
         Syscall::EXECVE => {
             if regs.a0 == 0 && regs.a1 != 0 {
-                return SyscallOutcome::Return((-i64::from(PosixErrno::EFAULT)) as u64);
+                return SyscallOutcome::Return((-i64::from(Errno::EFAULT)) as u64);
             }
             // 先在开启 SUM 期间把用户态路径与 argv/envp 字符串拷贝到内核内存。
             let (path, argv_owned, env_owned) = {
@@ -105,7 +105,7 @@ pub fn handle_syscall(regs: &Registers) -> SyscallOutcome {
                 let path_bytes =
                     unsafe { &*slice_from_raw_parts(regs.a0 as *const u8, regs.a1 as usize) };
                 let Ok(path) = str::from_utf8(path_bytes) else {
-                    return SyscallOutcome::Return((-i64::from(PosixErrno::EINVAL)) as u64);
+                    return SyscallOutcome::Return((-i64::from(Errno::EINVAL)) as u64);
                 };
                 let mut argv_owned = Vec::new();
                 if regs.a2 != 0 && regs.a3 != 0 {
@@ -148,7 +148,7 @@ pub fn handle_syscall(regs: &Registers) -> SyscallOutcome {
         )),
         Syscall::READ_DIR => {
             if regs.a1 == 0 && regs.a2 != 0 {
-                return SyscallOutcome::Return((-i64::from(PosixErrno::EFAULT)) as u64);
+                return SyscallOutcome::Return((-i64::from(Errno::EFAULT)) as u64);
             }
             let _sum = UserAccessGuard::enter();
             let buf =
@@ -233,7 +233,7 @@ pub fn handle_syscall(regs: &Registers) -> SyscallOutcome {
         )),
         Syscall::GET_RES_UID => {
             if regs.a0 == 0 || regs.a1 == 0 || regs.a2 == 0 {
-                return SyscallOutcome::Return((-i64::from(PosixErrno::EFAULT)) as u64);
+                return SyscallOutcome::Return((-i64::from(Errno::EFAULT)) as u64);
             }
             match SyscallHandler::res_uid() {
                 Ok((r, e, s)) => {
@@ -250,7 +250,7 @@ pub fn handle_syscall(regs: &Registers) -> SyscallOutcome {
         }
         Syscall::GET_RES_GID => {
             if regs.a0 == 0 || regs.a1 == 0 || regs.a2 == 0 {
-                return SyscallOutcome::Return((-i64::from(PosixErrno::EFAULT)) as u64);
+                return SyscallOutcome::Return((-i64::from(Errno::EFAULT)) as u64);
             }
             match SyscallHandler::res_gid() {
                 Ok((r, e, s)) => {
@@ -272,10 +272,10 @@ pub fn handle_syscall(regs: &Registers) -> SyscallOutcome {
         Syscall::MSG_SEND => {
             let len = regs.a3 as usize;
             if regs.a2 == 0 && len != 0 {
-                return SyscallOutcome::Return((-i64::from(PosixErrno::EFAULT)) as u64);
+                return SyscallOutcome::Return((-i64::from(Errno::EFAULT)) as u64);
             }
             if len > MAX_MESSAGE_SIZE {
-                return SyscallOutcome::Return((-i64::from(PosixErrno::EINVAL)) as u64);
+                return SyscallOutcome::Return((-i64::from(Errno::EINVAL)) as u64);
             }
             let payload = if len == 0 {
                 Vec::new()
@@ -297,7 +297,7 @@ pub fn handle_syscall(regs: &Registers) -> SyscallOutcome {
         Syscall::MSG_RECV => {
             let max_size = regs.a2 as usize;
             if regs.a1 == 0 && max_size != 0 {
-                return SyscallOutcome::Return((-i64::from(PosixErrno::EFAULT)) as u64);
+                return SyscallOutcome::Return((-i64::from(Errno::EFAULT)) as u64);
             }
             match crate::ipc::message::receive_message(
                 MessageId(regs.a0 as usize),
@@ -328,7 +328,7 @@ pub fn handle_syscall(regs: &Registers) -> SyscallOutcome {
             let res = match cmd {
                 IpcControlCommand::STAT => {
                     if regs.a2 == 0 {
-                        Err(PosixErrno::EFAULT)
+                        Err(Errno::EFAULT)
                     } else {
                         let mut ds = MessageQueueStat::default();
                         let r =
@@ -344,7 +344,7 @@ pub fn handle_syscall(regs: &Registers) -> SyscallOutcome {
                 }
                 IpcControlCommand::SET => {
                     if regs.a2 == 0 {
-                        Err(PosixErrno::EFAULT)
+                        Err(Errno::EFAULT)
                     } else {
                         let mut ds = {
                             let _sum = UserAccessGuard::enter();
@@ -356,7 +356,7 @@ pub fn handle_syscall(regs: &Registers) -> SyscallOutcome {
                 IpcControlCommand::REMOVE_ID => {
                     SyscallHandler::message_queue_ctl(regs.a0 as usize, cmd, None)
                 }
-                _ => Err(PosixErrno::EINVAL),
+                _ => Err(Errno::EINVAL),
             };
             SyscallOutcome::Return(encode_result(res, |_| 0))
         }
@@ -423,7 +423,7 @@ pub fn handle_syscall(regs: &Registers) -> SyscallOutcome {
             let res = match cmd {
                 IpcControlCommand::STAT => {
                     if regs.a2 == 0 {
-                        Err(PosixErrno::EFAULT)
+                        Err(Errno::EFAULT)
                     } else {
                         let mut ds = SharedMemoryStat::default();
                         let r =
@@ -439,7 +439,7 @@ pub fn handle_syscall(regs: &Registers) -> SyscallOutcome {
                 }
                 IpcControlCommand::SET => {
                     if regs.a2 == 0 {
-                        Err(PosixErrno::EFAULT)
+                        Err(Errno::EFAULT)
                     } else {
                         let mut ds = {
                             let _sum = UserAccessGuard::enter();
@@ -451,13 +451,13 @@ pub fn handle_syscall(regs: &Registers) -> SyscallOutcome {
                 IpcControlCommand::REMOVE_ID => {
                     SyscallHandler::shared_memory_ctl(regs.a0 as usize, cmd, None)
                 }
-                _ => Err(PosixErrno::EINVAL),
+                _ => Err(Errno::EINVAL),
             };
             SyscallOutcome::Return(encode_result(res, |_| 0))
         }
         Syscall::PIPE => {
             if regs.a0 == 0 {
-                return SyscallOutcome::Return((-i64::from(PosixErrno::EFAULT)) as u64);
+                return SyscallOutcome::Return((-i64::from(Errno::EFAULT)) as u64);
             }
             match SyscallHandler::pipe(regs.a1 as u32) {
                 Ok((read_fd, write_fd)) => {
@@ -495,7 +495,7 @@ pub fn handle_syscall(regs: &Registers) -> SyscallOutcome {
             let secs = regs.a0;
             let nanos = regs.a1;
             if nanos >= 1_000_000_000 {
-                return SyscallOutcome::Return((-i64::from(PosixErrno::EINVAL)) as u64);
+                return SyscallOutcome::Return((-i64::from(Errno::EINVAL)) as u64);
             }
             let duration = core::time::Duration::new(secs, nanos as u32);
             match try_sleep_current(duration) {
@@ -504,6 +504,6 @@ pub fn handle_syscall(regs: &Registers) -> SyscallOutcome {
                 Err(errno) => SyscallOutcome::Return((-i64::from(errno)) as u64),
             }
         }
-        _ => SyscallOutcome::Return((-i64::from(PosixErrno::ENOSYS)) as u64),
+        _ => SyscallOutcome::Return((-i64::from(Errno::ENOSYS)) as u64),
     }
 }

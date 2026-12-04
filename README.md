@@ -36,7 +36,7 @@ virtio 驱动、ELF 加载、进程调度（fork / execve）等，当前覆盖�
 | `goethite-console`        | 内核控制台输出与 `print` 系列宏（经 SBI 调试控制台）                     |
 | `goethite-elf`            | ELF64 解析（文件头 / 程序头，供用户程序加载）                            |
 | `goethite-stack`          | 进程栈映像（argv / env / auxv）的零拷贝解析与序列化                      |
-| `goethite-abi`        | 系统调用接口雏形（`PosixErrno` / `Syscall` 形状）                             |
+| `goethite-abi`        | 系统调用接口雏形（`Errno` / `Syscall` 形状）                             |
 
 ### 依赖关系（上游 → 下游）
 

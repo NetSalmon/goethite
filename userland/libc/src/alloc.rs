@@ -13,7 +13,7 @@ use core::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use goethite_abi::PosixErrno;
+use goethite_abi::Errno;
 use linked_list_allocator::Heap;
 
 use crate::errno::set_errno;
@@ -75,17 +75,17 @@ fn with_heap<R>(f: impl FnOnce(&mut Heap) -> R) -> R {
 pub unsafe extern "C" fn malloc(size: usize) -> *mut c_void {
     let req = size.max(1);
     let Some(total_size) = req.checked_add(HEADER_SIZE) else {
-        set_errno(PosixErrno::ENOMEM.0 as i32);
+        set_errno(Errno::ENOMEM.0 as i32);
         return ptr::null_mut();
     };
     let Ok(layout) = Layout::from_size_align(total_size, ALIGN) else {
-        set_errno(PosixErrno::ENOMEM.0 as i32);
+        set_errno(Errno::ENOMEM.0 as i32);
         return ptr::null_mut();
     };
 
     let raw = with_heap(|h| h.allocate_first_fit(layout).ok());
     let Some(nn) = raw else {
-        set_errno(PosixErrno::ENOMEM.0 as i32);
+        set_errno(Errno::ENOMEM.0 as i32);
         return ptr::null_mut();
     };
 
@@ -119,7 +119,7 @@ pub unsafe extern "C" fn free(ptr: *mut c_void) {
 #[cfg_attr(target_arch = "riscv64", unsafe(no_mangle))]
 pub unsafe extern "C" fn calloc(nmemb: usize, size: usize) -> *mut c_void {
     let Some(total) = nmemb.checked_mul(size) else {
-        set_errno(PosixErrno::ENOMEM.0 as i32);
+        set_errno(Errno::ENOMEM.0 as i32);
         return ptr::null_mut();
     };
     let p = unsafe { malloc(total) };

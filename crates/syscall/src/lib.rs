@@ -3,8 +3,8 @@
 use core::arch::asm;
 
 use goethite_abi::{
-    Fd, ForkFlags, IpcControlCommand, IpcFlags, MMAP_NO_FD, MemoryMapFlags, MemoryProtection,
-    MemorySyncFlags, MessageFlags, MessageQueueStat, PosixErrno, RebootCommand,
+    Errno, Fd, ForkFlags, IpcControlCommand, IpcFlags, MMAP_NO_FD, MemoryMapFlags,
+    MemoryProtection, MemorySyncFlags, MessageFlags, MessageQueueStat, RebootCommand,
     SharedMemoryAttachFlags, SharedMemoryStat, Syscall, SyscallOps, SyscallResult, WaitOptions,
     WaitStatus, WaitTarget,
 };
@@ -27,7 +27,7 @@ pub fn syscall(args: [u64; 8]) -> SyscallResult<u64> {
     let result = ret as i64;
 
     if result < 0 {
-        Err(PosixErrno::from(result.abs()))
+        Err(Errno::from(result.abs()))
     } else {
         Ok(result as u64)
     }

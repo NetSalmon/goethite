@@ -14,9 +14,9 @@
 
 use alloc::{collections::BTreeMap, vec, vec::Vec};
 
-use goethite_abi::{PosixErrno, SyscallResult};
+use goethite_abi::{Errno, SyscallResult};
 use goethite_dashmap::{DashMap, Entry};
-use goethite_id_alloc::IdAlloc;
+use goethite_id_alloc::IdAllocator;
 use goethite_macros::{Id, lazy};
 use goethite_riscv64::registers::csr::Time;
 use goethite_sync::SpinLock;
@@ -263,14 +263,14 @@ impl SemaphoreSet {
     /// - 获取时余量不足或等零时值非零返回 `EAGAIN`。
     pub fn operate(&mut self, ops: &[SemaphoreOp], pid: usize, now: u64) -> SyscallResult<()> {
         if ops.is_empty() {
-            return Err(PosixErrno::EINVAL);
+            return Err(Errno::EINVAL);
         }
         if ops.len() > MAX_SEMAPHORE_OPS {
-            return Err(PosixErrno::E2BIG);
+            return Err(Errno::E2BIG);
         }
         for op in ops {
             if op.index >= self.semaphores.len() {
-                return Err(PosixErrno::EFBIG);
+                return Err(Errno::EFBIG);
             }
         }
 
@@ -281,17 +281,17 @@ impl SemaphoreSet {
             if op.delta > 0 {
                 let next = u32::from(values[op.index]) + (op.delta as u32);
                 if next > u32::from(MAX_SEMAPHORE_VALUE) {
-                    return Err(PosixErrno::ERANGE);
+                    return Err(Errno::ERANGE);
                 }
                 values[op.index] = next as u16;
             } else if op.delta < 0 {
                 let need = op.delta.unsigned_abs();
                 if values[op.index] < need {
-                    return Err(PosixErrno::EAGAIN);
+                    return Err(Errno::EAGAIN);
                 }
                 values[op.index] -= need;
             } else if values[op.index] != 0 {
-                return Err(PosixErrno::EAGAIN);
+                return Err(Errno::EAGAIN);
             }
 
             if op.undo && op.delta != 0 {
@@ -303,7 +303,7 @@ impl SemaphoreSet {
                 });
                 let next_adj = current_adj - i32::from(op.delta);
                 if next_adj.unsigned_abs() > u32::from(MAX_SEMAPHORE_VALUE) {
-                    return Err(PosixErrno::ERANGE);
+                    return Err(Errno::ERANGE);
                 }
                 staged_undo.insert(op.index, next_adj);
             }
@@ -328,9 +328,9 @@ impl SemaphoreSet {
 
     /// 设置单个信号量的计数值并清空该信号量的所有 `SEM_UNDO` 调整记录。
     pub fn set_val(&mut self, index: usize, value: u16, pid: usize, now: u64) -> SyscallResult<()> {
-        let sem = self.semaphores.get_mut(index).ok_or(PosixErrno::EINVAL)?;
+        let sem = self.semaphores.get_mut(index).ok_or(Errno::EINVAL)?;
         if value > MAX_SEMAPHORE_VALUE {
-            return Err(PosixErrno::ERANGE);
+            return Err(Errno::ERANGE);
         }
         sem.value = value;
         sem.last_pid = pid;
@@ -342,10 +342,10 @@ impl SemaphoreSet {
     /// 批量设置集合内所有信号量的计数值并清空全部 `SEM_UNDO` 调整记录。
     pub fn set_all(&mut self, values: &[u16], pid: usize, now: u64) -> SyscallResult<()> {
         if values.len() != self.semaphores.len() {
-            return Err(PosixErrno::EINVAL);
+            return Err(Errno::EINVAL);
         }
         if values.iter().any(|&v| v > MAX_SEMAPHORE_VALUE) {
-            return Err(PosixErrno::ERANGE);
+            return Err(Errno::ERANGE);
         }
         for (sem, &val) in self.semaphores.iter_mut().zip(values) {
             sem.value = val;
@@ -383,7 +383,7 @@ impl SemaphoreSet {
 
 /// 全局信号量集合注册表，统一管理 ID 分配、键映射与集合实例。
 pub struct SemaphoreTable {
-    id_alloc: SpinLock<IdAlloc<SemaphoreId>>,
+    id_alloc: SpinLock<IdAllocator<SemaphoreId>>,
     key_map: DashMap<usize, SemaphoreId>,
     sets: DashMap<SemaphoreId, SemaphoreSet>,
 }
@@ -391,7 +391,7 @@ pub struct SemaphoreTable {
 impl SemaphoreTable {
     /// 创建空信号量注册表，ID 分配范围为 `[0, MAX_SEMAPHORE_SETS)`。
     pub fn new() -> Self {
-        let id_alloc = IdAlloc::from_range(SemaphoreId(0)..SemaphoreId(MAX_SEMAPHORE_SETS))
+        let id_alloc = IdAllocator::from_range(SemaphoreId(0)..SemaphoreId(MAX_SEMAPHORE_SETS))
             .expect("semaphore id range must be valid");
         Self {
             id_alloc: SpinLock::new(id_alloc),
@@ -441,9 +441,9 @@ impl SemaphoreTable {
 
         if key == IPC_PRIVATE {
             if count == 0 || count > MAX_SEMAPHORES_PER_SET {
-                return Err(PosixErrno::EINVAL);
+                return Err(Errno::EINVAL);
             }
-            let id = self.id_alloc.lock().alloc().ok_or(PosixErrno::ENOSPC)?;
+            let id = self.id_alloc.lock().alloc().ok_or(Errno::ENOSPC)?;
             self.sets
                 .insert(id, SemaphoreSet::new(IPC_PRIVATE, count, cred, mode, now));
             return Ok(id);
@@ -452,27 +452,27 @@ impl SemaphoreTable {
         match self.key_map.entry(key) {
             Entry::Occupied(occ) => {
                 if flags.create() && flags.exclusive() {
-                    return Err(PosixErrno::EEXIST);
+                    return Err(Errno::EEXIST);
                 }
                 let id = *occ.get();
                 drop(occ);
-                let set = self.sets.get(&id).ok_or(PosixErrno::ENOENT)?;
+                let set = self.sets.get(&id).ok_or(Errno::ENOENT)?;
                 if count > set.len() {
-                    return Err(PosixErrno::EINVAL);
+                    return Err(Errno::EINVAL);
                 }
                 if !set.meta.permissions.check_mode(cred, mode) {
-                    return Err(PosixErrno::EACCES);
+                    return Err(Errno::EACCES);
                 }
                 Ok(id)
             }
             Entry::Vacant(vac) => {
                 if !flags.create() {
-                    return Err(PosixErrno::ENOENT);
+                    return Err(Errno::ENOENT);
                 }
                 if count == 0 || count > MAX_SEMAPHORES_PER_SET {
-                    return Err(PosixErrno::EINVAL);
+                    return Err(Errno::EINVAL);
                 }
-                let id = self.id_alloc.lock().alloc().ok_or(PosixErrno::ENOSPC)?;
+                let id = self.id_alloc.lock().alloc().ok_or(Errno::ENOSPC)?;
                 self.sets
                     .insert(id, SemaphoreSet::new(key, count, cred, mode, now));
                 vac.insert(id);
@@ -495,21 +495,21 @@ impl SemaphoreTable {
         now: u64,
     ) -> SyscallResult<()> {
         if ops.is_empty() {
-            return Err(PosixErrno::EINVAL);
+            return Err(Errno::EINVAL);
         }
         if ops.len() > MAX_SEMAPHORE_OPS {
-            return Err(PosixErrno::E2BIG);
+            return Err(Errno::E2BIG);
         }
 
         let need_write = ops.iter().any(|op| op.delta != 0);
         let need_read = ops.iter().any(|op| op.delta == 0);
 
-        let mut set = self.sets.get_mut(&id).ok_or(PosixErrno::EINVAL)?;
+        let mut set = self.sets.get_mut(&id).ok_or(Errno::EINVAL)?;
         if need_write && !set.meta.permissions.can_write(cred) {
-            return Err(PosixErrno::EACCES);
+            return Err(Errno::EACCES);
         }
         if need_read && !set.meta.permissions.can_read(cred) {
-            return Err(PosixErrno::EACCES);
+            return Err(Errno::EACCES);
         }
         set.operate(ops, pid, now)
     }
@@ -525,16 +525,16 @@ impl SemaphoreTable {
     ) -> SyscallResult<SemaphoreControlResult> {
         match cmd {
             SemaphoreCommand::Stat => {
-                let set = self.sets.get(&id).ok_or(PosixErrno::EINVAL)?;
+                let set = self.sets.get(&id).ok_or(Errno::EINVAL)?;
                 if !set.meta.permissions.can_read(cred) {
-                    return Err(PosixErrno::EACCES);
+                    return Err(Errno::EACCES);
                 }
                 Ok(SemaphoreControlResult::Stat(set.stat()))
             }
             SemaphoreCommand::Set(attr) => {
-                let mut set = self.sets.get_mut(&id).ok_or(PosixErrno::EINVAL)?;
+                let mut set = self.sets.get_mut(&id).ok_or(Errno::EINVAL)?;
                 if !set.meta.permissions.can_admin(cred) {
-                    return Err(PosixErrno::EPERM);
+                    return Err(Errno::EPERM);
                 }
                 set.meta.permissions.uid = attr.uid.0;
                 set.meta.permissions.gid = attr.gid.0;
@@ -544,10 +544,10 @@ impl SemaphoreTable {
             }
             SemaphoreCommand::Remove => {
                 let removed = match self.sets.entry(id) {
-                    Entry::Vacant(_) => return Err(PosixErrno::EINVAL),
+                    Entry::Vacant(_) => return Err(Errno::EINVAL),
                     Entry::Occupied(occ) => {
                         if !occ.get().meta.permissions.can_admin(cred) {
-                            return Err(PosixErrno::EPERM);
+                            return Err(Errno::EPERM);
                         }
                         occ.remove()
                     }
@@ -562,59 +562,59 @@ impl SemaphoreTable {
                 Ok(SemaphoreControlResult::Unit)
             }
             SemaphoreCommand::GetVal(index) => {
-                let set = self.sets.get(&id).ok_or(PosixErrno::EINVAL)?;
+                let set = self.sets.get(&id).ok_or(Errno::EINVAL)?;
                 if !set.meta.permissions.can_read(cred) {
-                    return Err(PosixErrno::EACCES);
+                    return Err(Errno::EACCES);
                 }
-                let sem = set.get(index).ok_or(PosixErrno::EINVAL)?;
+                let sem = set.get(index).ok_or(Errno::EINVAL)?;
                 Ok(SemaphoreControlResult::Value(sem.value))
             }
             SemaphoreCommand::SetVal { index, value } => {
-                let mut set = self.sets.get_mut(&id).ok_or(PosixErrno::EINVAL)?;
+                let mut set = self.sets.get_mut(&id).ok_or(Errno::EINVAL)?;
                 if !set.meta.permissions.can_write(cred) {
-                    return Err(PosixErrno::EACCES);
+                    return Err(Errno::EACCES);
                 }
                 set.set_val(index, value, pid, now)?;
                 Ok(SemaphoreControlResult::Unit)
             }
             SemaphoreCommand::GetAll => {
-                let set = self.sets.get(&id).ok_or(PosixErrno::EINVAL)?;
+                let set = self.sets.get(&id).ok_or(Errno::EINVAL)?;
                 if !set.meta.permissions.can_read(cred) {
-                    return Err(PosixErrno::EACCES);
+                    return Err(Errno::EACCES);
                 }
                 let values = set.semaphores.iter().map(|s| s.value).collect();
                 Ok(SemaphoreControlResult::Values(values))
             }
             SemaphoreCommand::SetAll(values) => {
-                let mut set = self.sets.get_mut(&id).ok_or(PosixErrno::EINVAL)?;
+                let mut set = self.sets.get_mut(&id).ok_or(Errno::EINVAL)?;
                 if !set.meta.permissions.can_write(cred) {
-                    return Err(PosixErrno::EACCES);
+                    return Err(Errno::EACCES);
                 }
                 set.set_all(&values, pid, now)?;
                 Ok(SemaphoreControlResult::Unit)
             }
             SemaphoreCommand::GetPid(index) => {
-                let set = self.sets.get(&id).ok_or(PosixErrno::EINVAL)?;
+                let set = self.sets.get(&id).ok_or(Errno::EINVAL)?;
                 if !set.meta.permissions.can_read(cred) {
-                    return Err(PosixErrno::EACCES);
+                    return Err(Errno::EACCES);
                 }
-                let sem = set.get(index).ok_or(PosixErrno::EINVAL)?;
+                let sem = set.get(index).ok_or(Errno::EINVAL)?;
                 Ok(SemaphoreControlResult::Count(sem.last_pid))
             }
             SemaphoreCommand::GetWaitPositiveCount(index) => {
-                let set = self.sets.get(&id).ok_or(PosixErrno::EINVAL)?;
+                let set = self.sets.get(&id).ok_or(Errno::EINVAL)?;
                 if !set.meta.permissions.can_read(cred) {
-                    return Err(PosixErrno::EACCES);
+                    return Err(Errno::EACCES);
                 }
-                let sem = set.get(index).ok_or(PosixErrno::EINVAL)?;
+                let sem = set.get(index).ok_or(Errno::EINVAL)?;
                 Ok(SemaphoreControlResult::Count(sem.wait_positive_count))
             }
             SemaphoreCommand::GetWaitZeroCount(index) => {
-                let set = self.sets.get(&id).ok_or(PosixErrno::EINVAL)?;
+                let set = self.sets.get(&id).ok_or(Errno::EINVAL)?;
                 if !set.meta.permissions.can_read(cred) {
-                    return Err(PosixErrno::EACCES);
+                    return Err(Errno::EACCES);
                 }
-                let sem = set.get(index).ok_or(PosixErrno::EINVAL)?;
+                let sem = set.get(index).ok_or(Errno::EINVAL)?;
                 Ok(SemaphoreControlResult::Count(sem.wait_zero_count))
             }
         }

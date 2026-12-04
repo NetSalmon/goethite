@@ -2,7 +2,7 @@
 #![no_main]
 
 use goethite_userland::{
-    PosixErrno, STDIN, STDOUT, SyscallOps, Syscalls,
+    Errno, STDIN, STDOUT, SyscallOps, Syscalls,
     alloc::{format, string::String, vec::Vec},
     env, eprintln, exit, print, println,
 };
@@ -153,7 +153,7 @@ fn run_external(argv: &[&str]) {
                 }
             } else {
                 let path_var = env::get("PATH").unwrap_or_else(|| String::from("/"));
-                let mut last_err = PosixErrno::ENOENT;
+                let mut last_err = Errno::ENOENT;
                 for dir in path_var.split(':').filter(|d| !d.is_empty()) {
                     let mut full = String::from(dir);
                     if !full.ends_with('/') {
@@ -172,7 +172,7 @@ fn run_external(argv: &[&str]) {
         Ok(child_tid) => loop {
             match Syscalls::wait(child_tid) {
                 Ok(_) => break,
-                Err(PosixErrno::EAGAIN) => {
+                Err(Errno::EAGAIN) => {
                     let _ = Syscalls::yield_now();
                 }
                 Err(err) => {

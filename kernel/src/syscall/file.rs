@@ -12,7 +12,7 @@ pub(super) fn open(path: &str, flags: u32, mode: u16) -> SyscallResult<Fd> {
     match VFS.stat(&Path::new(path)) {
         Ok(stat) => {
             if open_flags.create() && open_flags.exclusive() {
-                return Err(PosixErrno::EEXIST);
+                return Err(Errno::EEXIST);
             }
             let req = AccessRequest {
                 read: open_flags.can_read(),
@@ -20,12 +20,12 @@ pub(super) fn open(path: &str, flags: u32, mode: u16) -> SyscallResult<Fd> {
                 execute: false,
             };
             if !stat.check_access(cred.effective_uid.0, cred.effective_gid.0, req) {
-                return Err(PosixErrno::EACCES);
+                return Err(Errno::EACCES);
             }
         }
         Err(FsError::NotFound) => {
             if !open_flags.create() {
-                return Err(PosixErrno::ENOENT);
+                return Err(Errno::ENOENT);
             }
             let parent = join_components(&components[..components.len().saturating_sub(1)]);
             let pstat = VFS.stat(&Path::new(&parent)).map_err(fs_error_to_errno)?;
@@ -34,7 +34,7 @@ pub(super) fn open(path: &str, flags: u32, mode: u16) -> SyscallResult<Fd> {
                 cred.effective_gid.0,
                 AccessRequest::WRITE_EXECUTE,
             ) {
-                return Err(PosixErrno::EACCES);
+                return Err(Errno::EACCES);
             }
         }
         Err(err) => return Err(fs_error_to_errno(err)),
@@ -44,22 +44,22 @@ pub(super) fn open(path: &str, flags: u32, mode: u16) -> SyscallResult<Fd> {
         FileDescriptor::open(path, open_flags, FileMode::from(mode)).map_err(fs_error_to_errno)?;
     let tid = current_task_id()?;
     let sched = SCHEDULER.lock();
-    let task = sched.task(tid).ok_or(PosixErrno::ESRCH)?;
+    let task = sched.task(tid).ok_or(Errno::ESRCH)?;
     Ok(task.alloc_fd(file))
 }
 
 pub(super) fn close(fd: usize) -> SyscallResult<()> {
     let tid = current_task_id()?;
     let mut sched = SCHEDULER.lock();
-    let task = sched.task_mut(tid).ok_or(PosixErrno::ESRCH)?;
-    task.close_fd(fd).ok_or(PosixErrno::EBADF)?;
+    let task = sched.task_mut(tid).ok_or(Errno::ESRCH)?;
+    task.close_fd(fd).ok_or(Errno::EBADF)?;
     Ok(())
 }
 
 pub(super) fn read(fd: usize, buf: &mut [u8]) -> SyscallResult<usize> {
     let file = open_file(fd)?;
     if !file.flags().can_read() {
-        return Err(PosixErrno::EBADF);
+        return Err(Errno::EBADF);
     }
     file.read(buf).map_err(fs_error_to_errno)
 }
@@ -67,7 +67,7 @@ pub(super) fn read(fd: usize, buf: &mut [u8]) -> SyscallResult<usize> {
 pub(super) fn write(fd: usize, buf: &[u8]) -> SyscallResult<usize> {
     let file = open_file(fd)?;
     if !file.flags().can_write() {
-        return Err(PosixErrno::EBADF);
+        return Err(Errno::EBADF);
     }
     file.write(buf).map_err(fs_error_to_errno)
 }
@@ -89,7 +89,7 @@ pub(super) fn file_stat(path: &str) -> SyscallResult<i32> {
 pub(super) fn read_dir(fd: usize, buf: &mut [u8]) -> SyscallResult<usize> {
     let file = open_file(fd)?;
     if !file.flags().can_read() {
-        return Err(PosixErrno::EBADF);
+        return Err(Errno::EBADF);
     }
     let Some(entry) = file.read_dir().map_err(fs_error_to_errno)? else {
         return Ok(0);
@@ -105,7 +105,7 @@ pub(super) fn pipe(flags: u32) -> SyscallResult<(Fd, Fd)> {
     let (read_desc, write_desc) = crate::ipc::pipe::create_pipe(open_flags);
     let tid = current_task_id()?;
     let sched = SCHEDULER.lock();
-    let task = sched.task(tid).ok_or(PosixErrno::ESRCH)?;
+    let task = sched.task(tid).ok_or(Errno::ESRCH)?;
     let read_fd = task.alloc_fd(read_desc);
     let write_fd = task.alloc_fd(write_desc);
     Ok((read_fd, write_fd))

@@ -13,10 +13,10 @@
 
 use alloc::{collections::VecDeque, vec::Vec};
 
+use goethite_abi::{Errno, SyscallResult};
 pub use goethite_abi::{MessageFlags, MessageQueueStat};
-use goethite_abi::{PosixErrno, SyscallResult};
 use goethite_dashmap::{DashMap, Entry};
-use goethite_id_alloc::IdAlloc;
+use goethite_id_alloc::IdAllocator;
 use goethite_macros::{Id, lazy};
 use goethite_riscv64::registers::csr::Time;
 use goethite_sync::SpinLock;
@@ -66,7 +66,7 @@ impl Message {
     /// 当 `message_type <= 0` 或 `payload.len() > MAX_MESSAGE_SIZE` 时返回 `EINVAL`。
     pub fn new(message_type: i64, payload: Vec<u8>) -> SyscallResult<Self> {
         if message_type <= 0 || payload.len() > MAX_MESSAGE_SIZE {
-            return Err(PosixErrno::EINVAL);
+            return Err(Errno::EINVAL);
         }
         Ok(Self {
             message_type,
@@ -187,7 +187,7 @@ impl MessageQueue {
     ///   返回 `EAGAIN`。
     pub fn push(&mut self, message: Message, pid: usize, now: u64) -> SyscallResult<()> {
         if message.message_type <= 0 || message.payload.len() > MAX_MESSAGE_SIZE {
-            return Err(PosixErrno::EINVAL);
+            return Err(Errno::EINVAL);
         }
 
         let msg_len = message.payload.len();
@@ -195,15 +195,15 @@ impl MessageQueue {
             .meta
             .current_bytes
             .checked_add(msg_len)
-            .ok_or(PosixErrno::EAGAIN)?;
+            .ok_or(Errno::EAGAIN)?;
         let new_count = self
             .meta
             .message_count
             .checked_add(1)
-            .ok_or(PosixErrno::EAGAIN)?;
+            .ok_or(Errno::EAGAIN)?;
 
         if new_bytes > self.meta.max_bytes || new_count > self.meta.max_bytes {
-            return Err(PosixErrno::EAGAIN);
+            return Err(Errno::EAGAIN);
         }
 
         self.messages.push_back(message);
@@ -236,12 +236,12 @@ impl MessageQueue {
     ) -> SyscallResult<Message> {
         if flags.copy() {
             if !flags.no_wait() || flags.except() || message_type < 0 {
-                return Err(PosixErrno::EINVAL);
+                return Err(Errno::EINVAL);
             }
             let idx = message_type as usize;
-            let msg = self.messages.get(idx).ok_or(PosixErrno::ENOMSG)?;
+            let msg = self.messages.get(idx).ok_or(Errno::ENOMSG)?;
             if msg.payload.len() > max_size && !flags.no_error() {
-                return Err(PosixErrno::E2BIG);
+                return Err(Errno::E2BIG);
             }
             let mut copied = msg.clone();
             if copied.payload.len() > max_size {
@@ -254,14 +254,14 @@ impl MessageQueue {
             .find_match(message_type, flags.except())
             .ok_or_else(|| {
                 if flags.no_wait() {
-                    PosixErrno::ENOMSG
+                    Errno::ENOMSG
                 } else {
-                    PosixErrno::EAGAIN
+                    Errno::EAGAIN
                 }
             })?;
 
         if self.messages[idx].payload.len() > max_size && !flags.no_error() {
-            return Err(PosixErrno::E2BIG);
+            return Err(Errno::E2BIG);
         }
 
         let mut msg = self
@@ -313,7 +313,7 @@ impl MessageQueue {
 
 /// 全局消息队列注册表，统一管理 ID 分配、键映射与队列实例。
 pub struct MessageQueueTable {
-    id_alloc: SpinLock<IdAlloc<MessageId>>,
+    id_alloc: SpinLock<IdAllocator<MessageId>>,
     key_map: DashMap<usize, MessageId>,
     queues: DashMap<MessageId, MessageQueue>,
 }
@@ -321,7 +321,7 @@ pub struct MessageQueueTable {
 impl MessageQueueTable {
     /// 创建空消息队列注册表，ID 分配范围为 `[0, MAX_MESSAGE_QUEUES)`。
     pub fn new() -> Self {
-        let id_alloc = IdAlloc::from_range(MessageId(0)..MessageId(MAX_MESSAGE_QUEUES))
+        let id_alloc = IdAllocator::from_range(MessageId(0)..MessageId(MAX_MESSAGE_QUEUES))
             .expect("message id range must be valid");
         Self {
             id_alloc: SpinLock::new(id_alloc),
@@ -367,7 +367,7 @@ impl MessageQueueTable {
         let mode = flags.mode() as u16;
 
         if key == IPC_PRIVATE {
-            let id = self.id_alloc.lock().alloc().ok_or(PosixErrno::ENOSPC)?;
+            let id = self.id_alloc.lock().alloc().ok_or(Errno::ENOSPC)?;
             self.queues
                 .insert(id, MessageQueue::new(IPC_PRIVATE, cred, mode, now));
             return Ok(id);
@@ -376,21 +376,21 @@ impl MessageQueueTable {
         match self.key_map.entry(key) {
             Entry::Occupied(occ) => {
                 if flags.create() && flags.exclusive() {
-                    return Err(PosixErrno::EEXIST);
+                    return Err(Errno::EEXIST);
                 }
                 let id = *occ.get();
                 drop(occ);
-                let queue = self.queues.get(&id).ok_or(PosixErrno::ENOENT)?;
+                let queue = self.queues.get(&id).ok_or(Errno::ENOENT)?;
                 if !queue.meta.permissions.check_mode(cred, mode) {
-                    return Err(PosixErrno::EACCES);
+                    return Err(Errno::EACCES);
                 }
                 Ok(id)
             }
             Entry::Vacant(vac) => {
                 if !flags.create() {
-                    return Err(PosixErrno::ENOENT);
+                    return Err(Errno::ENOENT);
                 }
-                let id = self.id_alloc.lock().alloc().ok_or(PosixErrno::ENOSPC)?;
+                let id = self.id_alloc.lock().alloc().ok_or(Errno::ENOSPC)?;
                 self.queues
                     .insert(id, MessageQueue::new(key, cred, mode, now));
                 vac.insert(id);
@@ -410,9 +410,9 @@ impl MessageQueueTable {
         now: u64,
     ) -> SyscallResult<()> {
         let _ = flags;
-        let mut queue = self.queues.get_mut(&id).ok_or(PosixErrno::EINVAL)?;
+        let mut queue = self.queues.get_mut(&id).ok_or(Errno::EINVAL)?;
         if !queue.meta.permissions.can_write(cred) {
-            return Err(PosixErrno::EACCES);
+            return Err(Errno::EACCES);
         }
         queue.push(message, pid, now)
     }
@@ -429,9 +429,9 @@ impl MessageQueueTable {
         pid: usize,
         now: u64,
     ) -> SyscallResult<Message> {
-        let mut queue = self.queues.get_mut(&id).ok_or(PosixErrno::EINVAL)?;
+        let mut queue = self.queues.get_mut(&id).ok_or(Errno::EINVAL)?;
         if !queue.meta.permissions.can_read(cred) {
-            return Err(PosixErrno::EACCES);
+            return Err(Errno::EACCES);
         }
         queue.receive(max_size, message_type, flags, pid, now)
     }
@@ -452,19 +452,19 @@ impl MessageQueueTable {
     ) -> SyscallResult<Option<MessageQueueStat>> {
         match cmd {
             MessageQueueCommand::Stat => {
-                let queue = self.queues.get(&id).ok_or(PosixErrno::EINVAL)?;
+                let queue = self.queues.get(&id).ok_or(Errno::EINVAL)?;
                 if !queue.meta.permissions.can_read(cred) {
-                    return Err(PosixErrno::EACCES);
+                    return Err(Errno::EACCES);
                 }
                 Ok(Some(queue.stat()))
             }
             MessageQueueCommand::Set(attr) => {
-                let mut queue = self.queues.get_mut(&id).ok_or(PosixErrno::EINVAL)?;
+                let mut queue = self.queues.get_mut(&id).ok_or(Errno::EINVAL)?;
                 if !queue.meta.permissions.can_admin(cred) {
-                    return Err(PosixErrno::EPERM);
+                    return Err(Errno::EPERM);
                 }
                 if attr.max_bytes > DEFAULT_QUEUE_MAX_BYTES && !cred.is_root() {
-                    return Err(PosixErrno::EPERM);
+                    return Err(Errno::EPERM);
                 }
                 queue.meta.permissions.uid = attr.uid.0;
                 queue.meta.permissions.gid = attr.gid.0;
@@ -475,10 +475,10 @@ impl MessageQueueTable {
             }
             MessageQueueCommand::Remove => {
                 let removed = match self.queues.entry(id) {
-                    Entry::Vacant(_) => return Err(PosixErrno::EINVAL),
+                    Entry::Vacant(_) => return Err(Errno::EINVAL),
                     Entry::Occupied(occ) => {
                         if !occ.get().meta.permissions.can_admin(cred) {
-                            return Err(PosixErrno::EPERM);
+                            return Err(Errno::EPERM);
                         }
                         occ.remove()
                     }

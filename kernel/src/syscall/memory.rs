@@ -14,12 +14,12 @@ pub(super) fn memory_map(
     let tid = current_task_id()?;
     let (pid, vm, file) = {
         let sched = SCHEDULER.lock();
-        let task = sched.task(tid).ok_or(PosixErrno::ESRCH)?;
+        let task = sched.task(tid).ok_or(Errno::ESRCH)?;
         let file = if flags.anonymous() {
             None
         } else {
-            let raw_fd = fd.ok_or(PosixErrno::EBADF)?;
-            Some(task.fd(raw_fd).ok_or(PosixErrno::EBADF)?)
+            let raw_fd = fd.ok_or(Errno::EBADF)?;
+            Some(task.fd(raw_fd).ok_or(Errno::EBADF)?)
         };
         (task.task_group_id.0, Arc::clone(&task.memory_set), file)
     };
@@ -35,7 +35,7 @@ pub(super) fn memory_unmap(addr: usize, len: usize) -> SyscallResult<()> {
     let tid = current_task_id()?;
     let (pid, vm) = {
         let sched = SCHEDULER.lock();
-        let task = sched.task(tid).ok_or(PosixErrno::ESRCH)?;
+        let task = sched.task(tid).ok_or(Errno::ESRCH)?;
         (task.task_group_id.0, Arc::clone(&task.memory_set))
     };
 
@@ -50,7 +50,7 @@ pub(super) fn memory_protect(addr: usize, len: usize, prot: MemoryProtection) ->
     let tid = current_task_id()?;
     let vm = {
         let sched = SCHEDULER.lock();
-        let task = sched.task(tid).ok_or(PosixErrno::ESRCH)?;
+        let task = sched.task(tid).ok_or(Errno::ESRCH)?;
         Arc::clone(&task.memory_set)
     };
     vm.lock().protect_range(addr, len, prot)
@@ -59,12 +59,12 @@ pub(super) fn memory_protect(addr: usize, len: usize, prot: MemoryProtection) ->
 pub(super) fn memory_sync(addr: usize, len: usize, flags: MemorySyncFlags) -> SyscallResult<()> {
     let raw_flags = u32::from(flags);
     if (raw_flags & !0x7) != 0 || (flags.async_sync() && flags.sync()) {
-        return Err(PosixErrno::EINVAL);
+        return Err(Errno::EINVAL);
     }
     let tid = current_task_id()?;
     let vm = {
         let sched = SCHEDULER.lock();
-        let task = sched.task(tid).ok_or(PosixErrno::ESRCH)?;
+        let task = sched.task(tid).ok_or(Errno::ESRCH)?;
         Arc::clone(&task.memory_set)
     };
     vm.lock().sync_range(addr, len)

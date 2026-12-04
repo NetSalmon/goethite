@@ -5,26 +5,26 @@
 //! - [`FRAME_ALLOCATOR`]：面向物理页帧的伙伴系统（[`BuddyAllocator`]），
 //!   由 [`#[lazy(spin)]`](lazy) 包装，首次访问时才初始化。
 //! - [`GLOBAL_ALLOCATOR`]：面向字节的 [`GlobalAlloc`]，底层是
-//!   [`Caches`]（SLUB 对象缓存），供 `alloc` / `Vec` 等使用。
+//!   [`SlubAllocator`]（SLUB 对象缓存），供 `alloc` / `Vec` 等使用。
 use core::alloc::{GlobalAlloc, Layout};
 
 use goethite_config::BUDDY_MAX_ORDER;
 use goethite_macros::lazy;
 use goethite_sync::LazyLock;
 
-use crate::mm::{buddy::BuddyAllocator, slub::Caches};
+use crate::mm::{buddy::BuddyAllocator, slub::SlubAllocator};
 
 /// 全局物理页帧分配器，按 `BUDDY_MAX_ORDER` 参数化阶数，懒加载并以上锁保护。
 #[lazy(spin)]
 pub static FRAME_ALLOCATOR: BuddyAllocator<{ BUDDY_MAX_ORDER }> = BuddyAllocator::new();
 
-/// 内核堆分配器：内部懒加载一个 SLUB 缓存集合 [`Caches`]。
-pub struct GlobalAllocator(LazyLock<Caches>);
+/// 内核堆分配器：内部懒加载一个 SLUB 缓存集合 [`SlubAllocator`]。
+pub struct GlobalAllocator(LazyLock<SlubAllocator>);
 
 impl GlobalAllocator {
-    /// 构造一个尚未初始化的分配器（实际的 [`Caches`] 在首次分配时才懒加载）。
+    /// 构造一个尚未初始化的分配器（实际的 [`SlubAllocator`] 在首次分配时才懒加载）。
     const fn new() -> GlobalAllocator {
-        GlobalAllocator(LazyLock::new(Caches::new))
+        GlobalAllocator(LazyLock::new(SlubAllocator::new))
     }
 }
 
@@ -32,7 +32,7 @@ impl GlobalAllocator {
 ///
 /// # Safety
 ///
-/// `GlobalAlloc` 的方法委托给内层 `LazyLock<Caches>`；`Caches` 的并发访问由
+/// `GlobalAlloc` 的方法委托给内层 `LazyLock<SlubAllocator>`；`SlubAllocator` 的并发访问由
 /// `PerCpu` 与自旋锁串行化，满足 `GlobalAlloc` 对线程安全的要求。
 unsafe impl GlobalAlloc for GlobalAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {

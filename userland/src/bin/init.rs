@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 
-use goethite_userland::{PosixErrno, SyscallOps, Syscalls, eprintln, exit, println};
+use goethite_userland::{Errno, SyscallOps, Syscalls, eprintln, exit, println};
 
 #[unsafe(no_mangle)]
 pub fn main() {
@@ -32,7 +32,7 @@ pub fn main() {
                             println!("[init] /sh (tid {}) exited, restarting...", child_tid);
                             break;
                         }
-                        Err(PosixErrno::EAGAIN) => {
+                        Err(Errno::EAGAIN) => {
                             let _ = Syscalls::yield_now();
                         }
                         Err(err) => {

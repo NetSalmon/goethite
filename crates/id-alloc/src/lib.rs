@@ -1,15 +1,15 @@
 #![no_std]
-//! ID 分配器 [`IdAlloc`]。
+//! ID 分配器 [`IdAllocator`]。
 //!
 //! 基于 `BTreeMap` 维护空闲区间，支持：
-//! - 扁平分配：[`IdAlloc::alloc`] / [`IdAlloc::alloc_at`] /
-//!   [`IdAlloc::dealloc`]；
-//! - 类 dev_t 的两级分配：[`IdAlloc::alloc_major`]（或
-//!   [`IdAlloc::alloc_major_at`]）预留一个 `2^MINOR_BITS` 大小、对齐的块，
-//!   [`IdAlloc::alloc_minor`] 在该块内分配 minor。
+//! - 扁平分配：[`IdAllocator::alloc`] / [`IdAllocator::alloc_at`] /
+//!   [`IdAllocator::dealloc`]；
+//! - 类 dev_t 的两级分配：[`IdAllocator::alloc_major`]（或
+//!   [`IdAllocator::alloc_major_at`]）预留一个 `2^MINOR_BITS` 大小、对齐的块，
+//!   [`IdAllocator::alloc_minor`] 在该块内分配 minor。
 //!
-//! [`IdAlloc::dealloc`] 自动路由到 major 子分配器或扁平空闲区；
-//! [`IdAlloc::dealloc_major`] 释放整个 major 块。
+//! [`IdAllocator::dealloc`] 自动路由到 major 子分配器或扁平空闲区；
+//! [`IdAllocator::dealloc_major`] 释放整个 major 块。
 //!
 //! 泛型于 `T: Id` 与常量泛型 `MINOR_BITS`。`MINOR_BITS = 0` 时 major
 //! 块大小为 1。
@@ -18,7 +18,7 @@
 //!
 //! 构造时要求 `range.start` 的低 `MINOR_BITS` 位为零（`2^MINOR_BITS`
 //! 对齐）；`range.end` 无对齐要求。能完整放入 `2^MINOR_BITS` 大小块的
-//! 区间才能被 [`IdAlloc::alloc_major`] 预留为 major；末尾不足一个块的
+//! 区间才能被 [`IdAllocator::alloc_major`] 预留为 major；末尾不足一个块的
 //! 部分只能用于扁平分配。
 //!
 //! # 路由
@@ -42,7 +42,7 @@ pub use goethite_macros::Id;
 /// `Eq`、`PartialOrd`、`Ord`。
 ///
 /// 除序号语义（`MIN` / `MAX` / `next` / `prev` / `distance_to`）外，还提供
-/// 与原生位运算的转换（`BITS` / `to_bits` / `from_bits`），供 [`IdAlloc`]
+/// 与原生位运算的转换（`BITS` / `to_bits` / `from_bits`），供 [`IdAllocator`]
 /// 做位段路由（major = id >> MINOR_BITS）。
 pub trait Id: Sized + Copy + Ord + core::fmt::Debug {
     /// 该 ID 类型的最小值。
@@ -104,7 +104,7 @@ impl_id_for_uint!(u8, u16, u32, u64, usize);
 
 /// ID 分配错误。
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum IdAllocError {
+pub enum IdAllocatorError {
     /// ID 超出分配器管理范围。
     #[error("id out of range")]
     OutOfRange,
@@ -177,7 +177,7 @@ fn insert_free_range<T: Id>(ranges: &mut BTreeMap<T, T>, n: T) {
 
 /// 扁平空闲区管理器（私有）。
 ///
-/// 在 [`IdAlloc`] 内部用于两处：
+/// 在 [`IdAllocator`] 内部用于两处：
 /// - 父分配器的扁平空闲区（被 major 划走的块已从中移除）；
 /// - 每个 major 的子分配器（管理 `2^MINOR_BITS` 大小块内的 minor）。
 #[derive(Debug)]
@@ -267,12 +267,12 @@ impl<T: Id> FlatAlloc<T> {
         Some(id)
     }
 
-    fn alloc_at(&mut self, id: T) -> Result<(), IdAllocError> {
+    fn alloc_at(&mut self, id: T) -> Result<(), IdAllocatorError> {
         if !self.contains(id) {
-            return Err(IdAllocError::OutOfRange);
+            return Err(IdAllocatorError::OutOfRange);
         }
         if self.is_allocated(id) {
-            return Err(IdAllocError::AlreadyAllocated);
+            return Err(IdAllocatorError::AlreadyAllocated);
         }
 
         let (&start, &end) = self
@@ -293,12 +293,12 @@ impl<T: Id> FlatAlloc<T> {
         Ok(())
     }
 
-    fn dealloc(&mut self, id: T) -> Result<(), IdAllocError> {
+    fn dealloc(&mut self, id: T) -> Result<(), IdAllocatorError> {
         if !self.contains(id) {
-            return Err(IdAllocError::OutOfRange);
+            return Err(IdAllocatorError::OutOfRange);
         }
         if !self.is_allocated(id) {
-            return Err(IdAllocError::AlreadyFree);
+            return Err(IdAllocatorError::AlreadyFree);
         }
         insert_free_range(&mut self.ranges, id);
         self.in_use -= 1;
@@ -306,19 +306,19 @@ impl<T: Id> FlatAlloc<T> {
     }
 
     /// 从扁平空闲区划出 `range`（要求当前完全空闲）。
-    fn carve(&mut self, range: Range<T>) -> Result<(), IdAllocError> {
+    fn carve(&mut self, range: Range<T>) -> Result<(), IdAllocatorError> {
         if range.start >= range.end {
-            return Err(IdAllocError::EmptyRange);
+            return Err(IdAllocatorError::EmptyRange);
         }
         if range.start < self.start || range.end > self.end {
-            return Err(IdAllocError::OutOfRange);
+            return Err(IdAllocatorError::OutOfRange);
         }
         let (fs, fe) = match self.ranges.range(..=range.start).next_back() {
             Some((&s, &e)) => (s, e),
-            None => return Err(IdAllocError::RangeBusy),
+            None => return Err(IdAllocatorError::RangeBusy),
         };
         if range.end > fe {
-            return Err(IdAllocError::RangeBusy);
+            return Err(IdAllocatorError::RangeBusy);
         }
         self.ranges.remove(&fs);
         if fs < range.start {
@@ -363,7 +363,7 @@ impl<T: Id> FlatAlloc<T> {
     }
 }
 
-/// 一级子分配器槽位（私有），由 [`IdAlloc::alloc_major`] / 初始化创建。
+/// 一级子分配器槽位（私有），由 [`IdAllocator::alloc_major`] / 初始化创建。
 #[derive(Debug)]
 struct MajorSlot<T: Id> {
     inner: FlatAlloc<T>,
@@ -372,22 +372,22 @@ struct MajorSlot<T: Id> {
 /// 基于 `BTreeMap` 的 ID 分配器。
 ///
 /// 详见模块文档。`MINOR_BITS = 0` 时 major 块大小为 1。
-pub struct IdAlloc<T: Id = usize, const MINOR_BITS: usize = 0> {
+pub struct IdAllocator<T: Id = usize, const MINOR_BITS: usize = 0> {
     flat: FlatAlloc<T>,
     majors: BTreeMap<T, MajorSlot<T>>,
 }
 
-impl<T: Id, const N: usize> Default for IdAlloc<T, N> {
+impl<T: Id, const N: usize> Default for IdAllocator<T, N> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<T: Id, const N: usize> IdAlloc<T, N> {
+impl<T: Id, const N: usize> IdAllocator<T, N> {
     /// 创建空分配器（需 [`init`](Self::init) 或
     /// [`from_range`](Self::from_range) 之后才能分配）。
-    pub fn new() -> IdAlloc<T, N> {
-        IdAlloc {
+    pub fn new() -> IdAllocator<T, N> {
+        IdAllocator {
             flat: FlatAlloc::new(T::MIN..T::MIN),
             majors: BTreeMap::new(),
         }
@@ -397,28 +397,28 @@ impl<T: Id, const N: usize> IdAlloc<T, N> {
     ///
     /// 当 `N > 0` 时要求 `range.start` 的低 `N` 位为零（`2^N` 对齐）；
     /// `range.end` 无对齐要求。`N >= T::BITS` 时视为非法（major 空间为空）。
-    pub fn from_range(range: Range<T>) -> Result<IdAlloc<T, N>, IdAllocError> {
+    pub fn from_range(range: Range<T>) -> Result<IdAllocator<T, N>, IdAllocatorError> {
         Self::validate_range(&range)?;
-        Ok(IdAlloc {
+        Ok(IdAllocator {
             flat: FlatAlloc::new(range),
             majors: BTreeMap::new(),
         })
     }
 
     /// 重置并设为给定范围（对齐要求同 [`from_range`](Self::from_range)）。
-    pub fn init(&mut self, range: Range<T>) -> Result<(), IdAllocError> {
+    pub fn init(&mut self, range: Range<T>) -> Result<(), IdAllocatorError> {
         Self::validate_range(&range)?;
         self.flat.reset(range);
         self.majors.clear();
         Ok(())
     }
 
-    fn validate_range(range: &Range<T>) -> Result<(), IdAllocError> {
+    fn validate_range(range: &Range<T>) -> Result<(), IdAllocatorError> {
         if N >= T::BITS as usize {
-            return Err(IdAllocError::OutOfRange);
+            return Err(IdAllocatorError::OutOfRange);
         }
         if range.start.to_bits() & low_mask(N) != 0 {
-            return Err(IdAllocError::NotAligned);
+            return Err(IdAllocatorError::NotAligned);
         }
         Ok(())
     }
@@ -497,9 +497,9 @@ impl<T: Id, const N: usize> IdAlloc<T, N> {
     ///
     /// 若 `id` 落在某个已预留 major 的块内，则进入该子分配器；否则在
     /// 扁平空闲区分配。等价于“指定 ID 必为空闲则占用之”。
-    pub fn alloc_at(&mut self, id: T) -> Result<(), IdAllocError> {
+    pub fn alloc_at(&mut self, id: T) -> Result<(), IdAllocatorError> {
         if !self.flat.contains(id) {
-            return Err(IdAllocError::OutOfRange);
+            return Err(IdAllocatorError::OutOfRange);
         }
         let base = Self::major_base(id);
         if let Some(slot) = self.majors.get_mut(&base) {
@@ -510,9 +510,9 @@ impl<T: Id, const N: usize> IdAlloc<T, N> {
     }
 
     /// 释放一个 ID（自动路由到所属 major 子分配器或扁平空闲区）。
-    pub fn dealloc(&mut self, id: T) -> Result<(), IdAllocError> {
+    pub fn dealloc(&mut self, id: T) -> Result<(), IdAllocatorError> {
         if !self.flat.contains(id) {
-            return Err(IdAllocError::OutOfRange);
+            return Err(IdAllocatorError::OutOfRange);
         }
         let base = Self::major_base(id);
         if let Some(slot) = self.majors.get_mut(&base) {
@@ -543,19 +543,19 @@ impl<T: Id, const N: usize> IdAlloc<T, N> {
     }
 
     /// 预留指定基址的块（要求 `base` 的低 `N` 位为零、范围全空闲）。
-    pub fn alloc_major_at(&mut self, base: T) -> Result<T, IdAllocError> {
+    pub fn alloc_major_at(&mut self, base: T) -> Result<T, IdAllocatorError> {
         if base.to_bits() & low_mask(N) != 0 {
-            return Err(IdAllocError::NotAligned);
+            return Err(IdAllocatorError::NotAligned);
         }
         if !self.flat.contains(base) {
-            return Err(IdAllocError::OutOfRange);
+            return Err(IdAllocatorError::OutOfRange);
         }
         let end_bits = base.to_bits().wrapping_add(block_size(N));
         if end_bits == 0 || end_bits > self.flat.end.to_bits() {
-            return Err(IdAllocError::OutOfRange);
+            return Err(IdAllocatorError::OutOfRange);
         }
         if self.majors.contains_key(&base) {
-            return Err(IdAllocError::AlreadyAllocated);
+            return Err(IdAllocatorError::AlreadyAllocated);
         }
         let end = T::from_bits(end_bits);
         self.flat.carve(base..end)?;
@@ -575,9 +575,9 @@ impl<T: Id, const N: usize> IdAlloc<T, N> {
     }
 
     /// 释放 major：强制清空其子分配器，整块归还给扁平空闲区。
-    pub fn dealloc_major(&mut self, base: T) -> Result<(), IdAllocError> {
+    pub fn dealloc_major(&mut self, base: T) -> Result<(), IdAllocatorError> {
         if self.majors.remove(&base).is_none() {
-            return Err(IdAllocError::MajorNotFound);
+            return Err(IdAllocatorError::MajorNotFound);
         }
         let end = Self::block_end(base);
         self.flat.return_range(base..end);

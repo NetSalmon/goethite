@@ -16,7 +16,7 @@ use alloc::{sync::Arc, vec::Vec};
 use core::{ptr, slice};
 
 use goethite_abi::{
-    MemoryMapFlags, MemoryProtection, PosixErrno, SharedMemoryAttachFlags, SyscallResult,
+    Errno, MemoryMapFlags, MemoryProtection, SharedMemoryAttachFlags, SyscallResult,
 };
 use goethite_config::{
     BUDDY_MAX_ORDER, PAGE_SIZE, USER_ADDR_MAX, USER_MMAP_END, USER_MMAP_START, align_up,
@@ -29,7 +29,7 @@ use crate::{
     mm::{
         address_space::{ADDRESS_SPACE_MANAGER, AddressSpaceError, AddressSpaceManager},
         buddy::order_size,
-        object::AllocError,
+        page_box::AllocError,
         page_table::PageTableEntryFlags,
         region::Region,
     },
@@ -266,7 +266,7 @@ fn sync_vma_range(vma: &Vma, start: usize, end: usize) -> SyscallResult<()> {
         let bytes =
             unsafe { slice::from_raw_parts(mr.region.as_ptr::<u8>().add(s - mr_start), e - s) };
         file.write_at(bytes, file_off as u64)
-            .map_err(|err| PosixErrno::from(err.errno() as i64))?;
+            .map_err(|err| Errno::from(err.errno() as i64))?;
     }
     Ok(())
 }
@@ -456,7 +456,7 @@ impl MemorySet {
                         let rb_va = VirtualAddr::from(start + rollback_idx * PAGE_SIZE);
                         mgr.unmap(self.task_group_id, rb_va).ok();
                     }
-                    return Err(PosixErrno::ENOMEM);
+                    return Err(Errno::ENOMEM);
                 }
                 backing.push(MappedRegion {
                     region: Arc::clone(region),
@@ -490,11 +490,11 @@ impl MemorySet {
         offset: usize,
     ) -> SyscallResult<(usize, Vec<SharedMemoryId>)> {
         if len == 0 || !offset.is_multiple_of(PAGE_SIZE) {
-            return Err(PosixErrno::EINVAL);
+            return Err(Errno::EINVAL);
         }
         // `MAP_SHARED` 与 `MAP_PRIVATE` 必须恰好置位其一。
         if flags.shared() == flags.private() {
-            return Err(PosixErrno::EINVAL);
+            return Err(Errno::EINVAL);
         }
 
         let sharing = if flags.shared() {
@@ -505,49 +505,49 @@ impl MemorySet {
 
         let file_desc = if flags.anonymous() {
             if offset != 0 {
-                return Err(PosixErrno::EINVAL);
+                return Err(Errno::EINVAL);
             }
             None
         } else {
-            let desc = file.ok_or(PosixErrno::EBADF)?;
+            let desc = file.ok_or(Errno::EBADF)?;
             if !desc.flags().can_read() {
-                return Err(PosixErrno::EACCES);
+                return Err(Errno::EACCES);
             }
             if sharing == MappingSharing::Shared && prot.write() && !desc.flags().can_write() {
-                return Err(PosixErrno::EACCES);
+                return Err(Errno::EACCES);
             }
             Some(desc)
         };
 
         let aligned_len = align_up(len, PAGE_SIZE);
         if aligned_len == 0 || aligned_len > USER_ADDR_MAX {
-            return Err(PosixErrno::ENOMEM);
+            return Err(Errno::ENOMEM);
         }
 
         let target_va = if flags.fixed() || flags.fixed_no_replace() {
-            let raw = addr.ok_or(PosixErrno::EINVAL)?;
+            let raw = addr.ok_or(Errno::EINVAL)?;
             if raw < PAGE_SIZE || !raw.is_multiple_of(PAGE_SIZE) {
-                return Err(PosixErrno::EINVAL);
+                return Err(Errno::EINVAL);
             }
-            let end = raw.checked_add(aligned_len).ok_or(PosixErrno::ENOMEM)?;
+            let end = raw.checked_add(aligned_len).ok_or(Errno::ENOMEM)?;
             if end > USER_ADDR_MAX {
-                return Err(PosixErrno::ENOMEM);
+                return Err(Errno::ENOMEM);
             }
             if flags.fixed_no_replace() && self.has_overlap(raw, end) {
-                return Err(PosixErrno::EEXIST);
+                return Err(Errno::EEXIST);
             }
             raw
         } else {
             usize::from(
                 self.find_free_range(addr, aligned_len)
-                    .ok_or(PosixErrno::ENOMEM)?,
+                    .ok_or(Errno::ENOMEM)?,
             )
         };
 
         let page_count = aligned_len / PAGE_SIZE;
         let mut pages = Vec::with_capacity(page_count);
         for page_idx in 0..page_count {
-            let region = Region::try_new(0).ok_or(PosixErrno::ENOMEM)?;
+            let region = Region::try_new(0).ok_or(Errno::ENOMEM)?;
             // SAFETY: 新分配的独占 4 KiB 页，先清零再按需读入文件内容。
             unsafe {
                 ptr::write_bytes(region.as_mut_ptr::<u8>(), 0, PAGE_SIZE);
@@ -555,7 +555,7 @@ impl MemorySet {
             if let Some(desc) = file_desc.as_ref() {
                 let file_pos = offset
                     .checked_add(page_idx * PAGE_SIZE)
-                    .ok_or(PosixErrno::EOVERFLOW)?;
+                    .ok_or(Errno::EOVERFLOW)?;
                 // SAFETY: `region` 刚分配且独占，按页大小切片写入文件内容。
                 let page_buf =
                     unsafe { slice::from_raw_parts_mut(region.as_mut_ptr::<u8>(), PAGE_SIZE) };
@@ -563,7 +563,7 @@ impl MemorySet {
                 while filled < PAGE_SIZE {
                     let n = desc
                         .read_at(&mut page_buf[filled..], (file_pos + filled) as u64)
-                        .map_err(|err| PosixErrno::from(err.errno() as i64))?;
+                        .map_err(|err| Errno::from(err.errno() as i64))?;
                     if n == 0 {
                         break;
                     }
@@ -606,22 +606,19 @@ impl MemorySet {
         flags: SharedMemoryAttachFlags,
         pages: Vec<Arc<Region>>,
     ) -> SyscallResult<(usize, Vec<SharedMemoryId>)> {
-        let mapped_len = pages
-            .len()
-            .checked_mul(PAGE_SIZE)
-            .ok_or(PosixErrno::ENOMEM)?;
+        let mapped_len = pages.len().checked_mul(PAGE_SIZE).ok_or(Errno::ENOMEM)?;
         if mapped_len == 0 {
-            return Err(PosixErrno::EINVAL);
+            return Err(Errno::EINVAL);
         }
 
         let target_va = match addr {
             None => {
                 if flags.remap() {
-                    return Err(PosixErrno::EINVAL);
+                    return Err(Errno::EINVAL);
                 }
                 usize::from(
                     self.find_free_range(None, mapped_len)
-                        .ok_or(PosixErrno::ENOMEM)?,
+                        .ok_or(Errno::ENOMEM)?,
                 )
             }
             Some(raw) => {
@@ -629,19 +626,19 @@ impl MemorySet {
                     raw & !(PAGE_SIZE - 1)
                 } else {
                     if !raw.is_multiple_of(PAGE_SIZE) {
-                        return Err(PosixErrno::EINVAL);
+                        return Err(Errno::EINVAL);
                     }
                     raw
                 };
                 if va < PAGE_SIZE {
-                    return Err(PosixErrno::EINVAL);
+                    return Err(Errno::EINVAL);
                 }
-                let end = va.checked_add(mapped_len).ok_or(PosixErrno::ENOMEM)?;
+                let end = va.checked_add(mapped_len).ok_or(Errno::ENOMEM)?;
                 if end > USER_ADDR_MAX {
-                    return Err(PosixErrno::ENOMEM);
+                    return Err(Errno::ENOMEM);
                 }
                 if !flags.remap() && self.has_overlap(va, end) {
-                    return Err(PosixErrno::EINVAL);
+                    return Err(Errno::EINVAL);
                 }
                 va
             }
@@ -685,7 +682,7 @@ impl MemorySet {
             .iter()
             .position(|v| v.start() == addr && matches!(v.kind, VmaKind::SharedMemory(_)))
         else {
-            return Err(PosixErrno::EINVAL);
+            return Err(Errno::EINVAL);
         };
 
         let vma = self.vmas.swap_remove(idx);
@@ -709,15 +706,15 @@ impl MemorySet {
     /// 通知 [`crate::ipc::shared_memory::on_detach`]。
     pub fn unmap_range(&mut self, start: usize, len: usize) -> SyscallResult<Vec<SharedMemoryId>> {
         if !start.is_multiple_of(PAGE_SIZE) || len == 0 {
-            return Err(PosixErrno::EINVAL);
+            return Err(Errno::EINVAL);
         }
         let aligned_len = align_up(len, PAGE_SIZE);
         if aligned_len == 0 {
-            return Err(PosixErrno::EINVAL);
+            return Err(Errno::EINVAL);
         }
-        let end = start.checked_add(aligned_len).ok_or(PosixErrno::EINVAL)?;
+        let end = start.checked_add(aligned_len).ok_or(Errno::EINVAL)?;
         if end > USER_ADDR_MAX {
-            return Err(PosixErrno::EINVAL);
+            return Err(Errno::EINVAL);
         }
         Ok(self.unmap_range_inner(start, aligned_len))
     }
@@ -825,18 +822,18 @@ impl MemorySet {
         prot: MemoryProtection,
     ) -> SyscallResult<()> {
         if !start.is_multiple_of(PAGE_SIZE) {
-            return Err(PosixErrno::EINVAL);
+            return Err(Errno::EINVAL);
         }
         if len == 0 {
             return Ok(());
         }
         let aligned_len = align_up(len, PAGE_SIZE);
         if aligned_len == 0 {
-            return Err(PosixErrno::ENOMEM);
+            return Err(Errno::ENOMEM);
         }
-        let end = start.checked_add(aligned_len).ok_or(PosixErrno::ENOMEM)?;
+        let end = start.checked_add(aligned_len).ok_or(Errno::ENOMEM)?;
         if end > USER_ADDR_MAX || !self.is_fully_covered(start, end) {
-            return Err(PosixErrno::ENOMEM);
+            return Err(Errno::ENOMEM);
         }
 
         // 若将共享文件映射升级为可写，底层文件必须以可写模式打开。
@@ -848,7 +845,7 @@ impl MemorySet {
                     && let Some(file) = vma.file.as_ref()
                     && !file.flags().can_write()
                 {
-                    return Err(PosixErrno::EACCES);
+                    return Err(Errno::EACCES);
                 }
             }
         }
@@ -932,7 +929,7 @@ impl MemorySet {
                     .unwrap_or(false);
                 if !updated && let Some((page_pa, _)) = vma.backing_page_info(page) {
                     mgr.map(self.task_group_id, page_va, page_pa, flags)
-                        .map_err(|_| PosixErrno::ENOMEM)?;
+                        .map_err(|_| Errno::ENOMEM)?;
                 }
             }
         }
@@ -944,18 +941,18 @@ impl MemorySet {
     /// 将虚拟区间 `[start, start + len)` 中的共享文件映射回写到底层文件（对应 `msync(2)`）。
     pub fn sync_range(&self, start: usize, len: usize) -> SyscallResult<()> {
         if !start.is_multiple_of(PAGE_SIZE) {
-            return Err(PosixErrno::EINVAL);
+            return Err(Errno::EINVAL);
         }
         if len == 0 {
             return Ok(());
         }
         let aligned_len = align_up(len, PAGE_SIZE);
         if aligned_len == 0 {
-            return Err(PosixErrno::ENOMEM);
+            return Err(Errno::ENOMEM);
         }
-        let end = start.checked_add(aligned_len).ok_or(PosixErrno::ENOMEM)?;
+        let end = start.checked_add(aligned_len).ok_or(Errno::ENOMEM)?;
         if end > USER_ADDR_MAX || !self.is_fully_covered(start, end) {
-            return Err(PosixErrno::ENOMEM);
+            return Err(Errno::ENOMEM);
         }
 
         for vma in &self.vmas {

@@ -10,8 +10,8 @@ use core::{
 };
 
 use goethite_abi::{
-    Fd, ForkFlags, ID_UNCHANGED, IpcControlCommand, IpcFlags, MMAP_NO_FD, MemoryMapFlags,
-    MemoryProtection, MemorySyncFlags, MessageFlags, MessageQueueStat, PosixErrno, REBOOT_MAGIC1,
+    Errno, Fd, ForkFlags, ID_UNCHANGED, IpcControlCommand, IpcFlags, MMAP_NO_FD, MemoryMapFlags,
+    MemoryProtection, MemorySyncFlags, MessageFlags, MessageQueueStat, REBOOT_MAGIC1,
     REBOOT_MAGIC2, RebootCommand, SharedMemoryAttachFlags, SharedMemoryStat, Syscall, SyscallOps,
     SyscallResult, WaitOptions, WaitStatus, WaitTarget,
 };
@@ -57,18 +57,18 @@ pub use self::{
     uaccess::UserAccessGuard,
 };
 
-fn fs_error_to_errno(err: FsError) -> PosixErrno {
-    PosixErrno::from(err.errno() as i64)
+fn fs_error_to_errno(err: FsError) -> Errno {
+    Errno::from(err.errno() as i64)
 }
 
 fn current_task_id() -> SyscallResult<TaskId> {
-    (*CURRENT_TASK.current()).ok_or(PosixErrno::ESRCH)
+    (*CURRENT_TASK.current()).ok_or(Errno::ESRCH)
 }
 
 fn current_credential() -> SyscallResult<Credential> {
     let tid = current_task_id()?;
     let sched = SCHEDULER.lock();
-    let task = sched.task(tid).ok_or(PosixErrno::ESRCH)?;
+    let task = sched.task(tid).ok_or(Errno::ESRCH)?;
     Ok(task.credential)
 }
 
@@ -77,7 +77,7 @@ fn update_credential(f: impl FnOnce(&mut Credential) -> SyscallResult<()>) -> Sy
     let tid = current_task_id()?;
     let mut sched = SCHEDULER.lock();
     let (tgid, mut cred) = {
-        let task = sched.task(tid).ok_or(PosixErrno::ESRCH)?;
+        let task = sched.task(tid).ok_or(Errno::ESRCH)?;
         (task.task_group_id, task.credential)
     };
     f(&mut cred)?;
@@ -102,7 +102,7 @@ fn parse_optional_gid(raw: u32) -> Option<Gid> {
 /// 词法规范化绝对路径为分量切片（跳过 `.`，回退 `..`）。
 fn normalize_components(path: &str) -> SyscallResult<Vec<&str>> {
     if !path.starts_with('/') {
-        return Err(PosixErrno::EINVAL);
+        return Err(Errno::EINVAL);
     }
     let mut parts = Vec::new();
     for seg in path.split('/') {
@@ -138,14 +138,14 @@ fn check_ancestors_exec(components: &[&str], cred: &Credential) -> SyscallResult
         let prefix = join_components(&components[..depth]);
         let stat = VFS.stat(&Path::new(&prefix)).map_err(fs_error_to_errno)?;
         if stat.mode.file_type() != FileType::DIRECTORY {
-            return Err(PosixErrno::ENOTDIR);
+            return Err(Errno::ENOTDIR);
         }
         if !stat.check_access(
             cred.effective_uid.0,
             cred.effective_gid.0,
             AccessRequest::EXECUTE,
         ) {
-            return Err(PosixErrno::EACCES);
+            return Err(Errno::EACCES);
         }
     }
     Ok(())
@@ -154,8 +154,8 @@ fn check_ancestors_exec(components: &[&str], cred: &Credential) -> SyscallResult
 fn open_file(fd: usize) -> SyscallResult<FileDescriptor> {
     let tid = current_task_id()?;
     let sched = SCHEDULER.lock();
-    let task = sched.task(tid).ok_or(PosixErrno::ESRCH)?;
-    task.fd(fd).ok_or(PosixErrno::EBADF)
+    let task = sched.task(tid).ok_or(Errno::ESRCH)?;
+    task.fd(fd).ok_or(Errno::EBADF)
 }
 
 /// 单次 `wait` / `wait_pid` 尝试的结果。
@@ -174,7 +174,7 @@ fn try_wait_child(target: WaitTarget, options: WaitOptions) -> SyscallResult<Wai
     let self_tid = current_task_id()?;
     let mut sched = SCHEDULER.lock();
     let (caller_cred, caller_pgid) = {
-        let caller = sched.task(self_tid).ok_or(PosixErrno::ESRCH)?;
+        let caller = sched.task(self_tid).ok_or(Errno::ESRCH)?;
         (caller.credential, caller.process_group_id)
     };
 
@@ -184,16 +184,16 @@ fn try_wait_child(target: WaitTarget, options: WaitOptions) -> SyscallResult<Wai
     match target {
         WaitTarget::Task(target_id) => {
             if target_id == self_tid.0 {
-                return Err(PosixErrno::ECHILD);
+                return Err(Errno::ECHILD);
             }
             let tid = TaskId(target_id);
             match sched.task(tid) {
-                None => return Err(PosixErrno::ECHILD),
+                None => return Err(Errno::ECHILD),
                 Some(t) if !caller_cred.can_access_task(&t.credential) => {
-                    return Err(PosixErrno::EPERM);
+                    return Err(Errno::EPERM);
                 }
                 Some(t) if t.parent_id.is_some() && t.parent_id != Some(self_tid) => {
-                    return Err(PosixErrno::ECHILD);
+                    return Err(Errno::ECHILD);
                 }
                 Some(t) => {
                     matched_any = true;
@@ -242,7 +242,7 @@ fn try_wait_child(target: WaitTarget, options: WaitOptions) -> SyscallResult<Wai
     }
 
     if !matched_any {
-        return Err(PosixErrno::ECHILD);
+        return Err(Errno::ECHILD);
     }
 
     if options.no_hang() {

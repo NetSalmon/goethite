@@ -1,37 +1,36 @@
 use goethite_abi::{
-    ForkFlags, IPC_PRIVATE, IpcControlCommand, IpcFlags, MMAP_NO_FD, MemoryMapFlags,
-    MemoryProtection, MemorySyncFlags, MessageFlags, MessageQueueStat, PosixErrno,
-    SharedMemoryAttachFlags, SharedMemoryStat, Syscall, SyscallOps, SyscallResult, WaitOptions,
-    WaitStatus, WaitTarget,
+    Errno, ForkFlags, IPC_PRIVATE, IpcControlCommand, IpcFlags, MMAP_NO_FD, MemoryMapFlags,
+    MemoryProtection, MemorySyncFlags, MessageFlags, MessageQueueStat, SharedMemoryAttachFlags,
+    SharedMemoryStat, Syscall, SyscallOps, SyscallResult, WaitOptions, WaitStatus, WaitTarget,
 };
 
 #[test]
 fn errno_values_match_linux() {
-    assert_eq!(PosixErrno::EPERM.0, 1);
-    assert_eq!(PosixErrno::ENOENT.0, 2);
-    assert_eq!(PosixErrno::EIO.0, 5);
-    assert_eq!(PosixErrno::EAGAIN.0, 11);
-    assert_eq!(PosixErrno::ENOMEM.0, 12);
-    assert_eq!(PosixErrno::EINVAL.0, 22);
-    assert_eq!(PosixErrno::ENOSYS.0, 38);
-    assert_eq!(PosixErrno::ENOTSUP.0, 95);
-    assert_eq!(PosixErrno::EHWPOISON.0, 133);
+    assert_eq!(Errno::EPERM.0, 1);
+    assert_eq!(Errno::ENOENT.0, 2);
+    assert_eq!(Errno::EIO.0, 5);
+    assert_eq!(Errno::EAGAIN.0, 11);
+    assert_eq!(Errno::ENOMEM.0, 12);
+    assert_eq!(Errno::EINVAL.0, 22);
+    assert_eq!(Errno::ENOSYS.0, 38);
+    assert_eq!(Errno::ENOTSUP.0, 95);
+    assert_eq!(Errno::EHWPOISON.0, 133);
 }
 
 #[test]
 fn errno_aliases_share_values() {
-    assert_eq!(PosixErrno::EAGAIN, PosixErrno::EWOULDBLOCK);
-    assert_eq!(PosixErrno::EDEADLK, PosixErrno::EDEADLOCK);
-    assert_eq!(PosixErrno::EOPNOTSUPP, PosixErrno::ENOTSUP);
+    assert_eq!(Errno::EAGAIN, Errno::EWOULDBLOCK);
+    assert_eq!(Errno::EDEADLK, Errno::EDEADLOCK);
+    assert_eq!(Errno::EOPNOTSUPP, Errno::ENOTSUP);
 }
 
 #[test]
 fn errno_conversions_and_debug() {
-    let errno: i64 = PosixErrno::ENOENT.into();
+    let errno: i64 = Errno::ENOENT.into();
     assert_eq!(errno, 2);
-    assert_eq!(PosixErrno::from(22i64), PosixErrno::EINVAL);
-    assert_eq!(format!("{:?}", PosixErrno::EACCES), "PosixErrno::EACCES");
-    assert_eq!(format!("{:?}", PosixErrno::from(41i64)), "unknown");
+    assert_eq!(Errno::from(22i64), Errno::EINVAL);
+    assert_eq!(format!("{:?}", Errno::EACCES), "Errno::EACCES");
+    assert_eq!(format!("{:?}", Errno::from(41i64)), "unknown");
 }
 
 #[test]
@@ -228,36 +227,30 @@ impl SyscallOps for Unimplemented {}
 
 #[test]
 fn default_syscall_methods_report_enosys() {
-    assert_eq!(Unimplemented::open("/init", 0, 0), Err(PosixErrno::ENOSYS));
-    assert_eq!(Unimplemented::close(3), Err(PosixErrno::ENOSYS));
+    assert_eq!(Unimplemented::open("/init", 0, 0), Err(Errno::ENOSYS));
+    assert_eq!(Unimplemented::close(3), Err(Errno::ENOSYS));
 
     let mut buffer = [0u8; 4];
-    assert_eq!(Unimplemented::read(3, &mut buffer), Err(PosixErrno::ENOSYS));
-    assert_eq!(Unimplemented::write(3, b"data"), Err(PosixErrno::ENOSYS));
-    assert_eq!(
-        Unimplemented::read_dir(3, &mut buffer),
-        Err(PosixErrno::ENOSYS)
-    );
-    assert_eq!(Unimplemented::exit(0), Err(PosixErrno::ENOSYS));
-    assert_eq!(Unimplemented::wait(0), Err(PosixErrno::ENOSYS));
-    assert_eq!(Unimplemented::yield_now(), Err(PosixErrno::ENOSYS));
-    assert_eq!(Unimplemented::stat(3), Err(PosixErrno::ENOSYS));
-    assert_eq!(
-        Unimplemented::file_stat("/etc/passwd"),
-        Err(PosixErrno::ENOSYS)
-    );
+    assert_eq!(Unimplemented::read(3, &mut buffer), Err(Errno::ENOSYS));
+    assert_eq!(Unimplemented::write(3, b"data"), Err(Errno::ENOSYS));
+    assert_eq!(Unimplemented::read_dir(3, &mut buffer), Err(Errno::ENOSYS));
+    assert_eq!(Unimplemented::exit(0), Err(Errno::ENOSYS));
+    assert_eq!(Unimplemented::wait(0), Err(Errno::ENOSYS));
+    assert_eq!(Unimplemented::yield_now(), Err(Errno::ENOSYS));
+    assert_eq!(Unimplemented::stat(3), Err(Errno::ENOSYS));
+    assert_eq!(Unimplemented::file_stat("/etc/passwd"), Err(Errno::ENOSYS));
     assert_eq!(
         Unimplemented::fork(ForkFlags::process(), 0, 0, 0),
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     );
-    assert_eq!(Unimplemented::spawn_process(), Err(PosixErrno::ENOSYS));
+    assert_eq!(Unimplemented::spawn_process(), Err(Errno::ENOSYS));
     assert_eq!(
         Unimplemented::spawn_thread(0x1000, 0x2000, 42),
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     );
     assert_eq!(
         Unimplemented::execve("/bin/sh", &["sh"], &[("PATH", "/")]),
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     );
     assert_eq!(
         Unimplemented::memory_map(
@@ -268,96 +261,90 @@ fn default_syscall_methods_report_enosys() {
             None,
             0,
         ),
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     );
     assert_eq!(
         Unimplemented::memory_unmap(0x1000, 4096),
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     );
     assert_eq!(
         Unimplemented::memory_protect(0x1000, 4096, MemoryProtection::read_only()),
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     );
     assert_eq!(
         Unimplemented::memory_sync(0x1000, 4096, MemorySyncFlags::new()),
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     );
-    assert_eq!(Unimplemented::uid(), Err(PosixErrno::ENOSYS));
-    assert_eq!(Unimplemented::effective_uid(), Err(PosixErrno::ENOSYS));
-    assert_eq!(Unimplemented::gid(), Err(PosixErrno::ENOSYS));
-    assert_eq!(Unimplemented::effective_gid(), Err(PosixErrno::ENOSYS));
-    assert_eq!(Unimplemented::set_uid(1000), Err(PosixErrno::ENOSYS));
-    assert_eq!(
-        Unimplemented::set_effective_uid(1000),
-        Err(PosixErrno::ENOSYS)
-    );
-    assert_eq!(Unimplemented::set_gid(1000), Err(PosixErrno::ENOSYS));
-    assert_eq!(
-        Unimplemented::set_effective_gid(1000),
-        Err(PosixErrno::ENOSYS)
-    );
+    assert_eq!(Unimplemented::uid(), Err(Errno::ENOSYS));
+    assert_eq!(Unimplemented::effective_uid(), Err(Errno::ENOSYS));
+    assert_eq!(Unimplemented::gid(), Err(Errno::ENOSYS));
+    assert_eq!(Unimplemented::effective_gid(), Err(Errno::ENOSYS));
+    assert_eq!(Unimplemented::set_uid(1000), Err(Errno::ENOSYS));
+    assert_eq!(Unimplemented::set_effective_uid(1000), Err(Errno::ENOSYS));
+    assert_eq!(Unimplemented::set_gid(1000), Err(Errno::ENOSYS));
+    assert_eq!(Unimplemented::set_effective_gid(1000), Err(Errno::ENOSYS));
     assert_eq!(
         Unimplemented::set_re_uid(goethite_abi::ID_UNCHANGED, 1000),
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     );
     assert_eq!(
         Unimplemented::set_re_gid(goethite_abi::ID_UNCHANGED, 1000),
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     );
     assert_eq!(
         Unimplemented::set_res_uid(1000, 1000, 1000),
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     );
     assert_eq!(
         Unimplemented::set_res_gid(1000, 1000, 1000),
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     );
-    assert_eq!(Unimplemented::res_uid(), Err(PosixErrno::ENOSYS));
-    assert_eq!(Unimplemented::res_gid(), Err(PosixErrno::ENOSYS));
+    assert_eq!(Unimplemented::res_uid(), Err(Errno::ENOSYS));
+    assert_eq!(Unimplemented::res_gid(), Err(Errno::ENOSYS));
     assert_eq!(
         Unimplemented::message_queue_get(IPC_PRIVATE, IpcFlags::new()),
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     );
     assert_eq!(
         Unimplemented::message_queue_send(0, 1, b"hi", MessageFlags::new()),
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     );
     assert_eq!(
         Unimplemented::message_queue_recv(0, &mut buffer, 0, MessageFlags::new()),
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     );
     let mut stat = MessageQueueStat::default();
     assert_eq!(
         Unimplemented::message_queue_ctl(0, IpcControlCommand::STAT, Some(&mut stat)),
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     );
     assert_eq!(
         Unimplemented::shared_memory_get(IPC_PRIVATE, 4096, IpcFlags::new()),
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     );
     assert_eq!(
         Unimplemented::shared_memory_attach(0, None, SharedMemoryAttachFlags::new()),
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     );
     assert_eq!(
         Unimplemented::shared_memory_detach(0x2_0000_0000),
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     );
     let mut shm_stat = SharedMemoryStat::default();
     assert_eq!(
         Unimplemented::shared_memory_ctl(0, IpcControlCommand::STAT, Some(&mut shm_stat)),
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     );
-    assert_eq!(Unimplemented::pipe(0), Err(PosixErrno::ENOSYS));
+    assert_eq!(Unimplemented::pipe(0), Err(Errno::ENOSYS));
     assert_eq!(
         Unimplemented::wait_pid(WaitTarget::Any, WaitOptions::new()),
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     );
     assert_eq!(
         Unimplemented::sleep(core::time::Duration::from_millis(10)),
-        Err(PosixErrno::ENOSYS)
+        Err(Errno::ENOSYS)
     );
 
-    let result: SyscallResult<()> = Err(PosixErrno::EINVAL);
-    assert_eq!(result, Err(PosixErrno::EINVAL));
+    let result: SyscallResult<()> = Err(Errno::EINVAL);
+    assert_eq!(result, Err(Errno::EINVAL));
 }

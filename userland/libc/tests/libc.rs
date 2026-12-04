@@ -7,7 +7,7 @@ use c::{
     stdlib::atoi,
     string::{memcmp, memcpy, memmove, memset, strchr, strcmp, strcpy, strlen, strncmp},
 };
-use goethite_abi::PosixErrno;
+use goethite_abi::Errno;
 use goethite_stack::{Input, StackRef, required_len, write};
 
 #[test]
@@ -165,7 +165,7 @@ fn posix_common_env_vars_pwd_path_home_user() {
         // 非法键名返回 -1 且设置 EINVAL
         let bad = CString::new("PATH=/bad").unwrap();
         assert_eq!(setenv(bad.as_ptr(), v_etc.as_ptr(), 1), -1);
-        assert_eq!(current_errno(), PosixErrno::EINVAL.0 as i32);
+        assert_eq!(current_errno(), Errno::EINVAL.0 as i32);
 
         // putenv 新增 TERM
         let mut kv_term = b"TERM=xterm-256color\0".to_vec();

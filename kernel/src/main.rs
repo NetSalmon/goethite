@@ -30,7 +30,10 @@ pub mod trap;
 extern crate alloc;
 
 use alloc::{collections::BTreeMap, string::ToString, vec};
-use core::arch::naked_asm;
+use core::{
+    arch::naked_asm,
+    sync::atomic::{AtomicUsize, Ordering},
+};
 
 use goethite_config::{INIT_PATHS, KERNEL_STACK_SIZE};
 use goethite_macros::{critical_section, load_symbol};
@@ -46,7 +49,13 @@ use crate::{
     proc::{exec::try_spawn_elf, schedule::SCHEDULER_STACK},
 };
 
-pub static mut FDT_ADDR: VirtualAddr = VirtualAddr::new();
+/// 设备树的高半区虚拟地址；启动早期由 [`main`] 写入一次。
+static FDT_ADDR: AtomicUsize = AtomicUsize::new(0);
+
+/// 设备树（FDT）的内核虚拟地址。
+pub fn fdt_addr() -> VirtualAddr {
+    VirtualAddr::from(FDT_ADDR.load(Ordering::Acquire))
+}
 
 #[unsafe(link_section = ".bss.__stack")]
 #[unsafe(export_name = "__kernel_stack")]
@@ -68,7 +77,7 @@ pub extern "C" fn __kernel_entry() {
 pub fn main(fdt_ptr: *mut u32) {
     critical_section! {
         let fdt_ptr = PhysicalAddr::from(fdt_ptr as usize).to_virtual_addr();
-        unsafe { FDT_ADDR = fdt_ptr; }
+        FDT_ADDR.store(usize::from(fdt_ptr), Ordering::Release);
 
         let boot_stack = PhysicalAddr::from(load_symbol!(__boot_stack)).to_virtual_addr().into();
 
